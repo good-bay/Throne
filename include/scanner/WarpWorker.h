@@ -90,7 +90,13 @@ namespace Scanner {
         [[nodiscard]] QList<Pool> buildPools(const QList<Configs::IpListEntry> &entries) const;
         QString loadPools();
         QString search();
-        QString searchPass();
+        QString searchPass(QList<Target> seeds);
+        [[nodiscard]] bool hasSavedEndpoints() const;
+        QString testSavedEndpoints(const QList<Target> &seeds);
+        void loadCache();
+        void saveCache();
+        [[nodiscard]] QString cachePath() const;
+        [[nodiscard]] int usableCount() const;
         QString slowPass();
         QString discoverPorts(QList<Target> &seeds);
         [[nodiscard]] QStringList slowDiscoveryAddresses() const;
@@ -167,6 +173,16 @@ namespace Scanner {
         bool junkMode_ = false;
         bool ipv6Allowed_ = true;
         bool slow_ = false;
+        // IPv4 first: IPv6 saved endpoints and ranges are only touched when IPv4 confirmed nothing usable.
+        bool ipv6Phase_ = false;
+        // Cache first: saved endpoints are retested, and only a cache with nothing usable falls through to the full scan.
+        bool cachePhase_ = false;
+        qint64 cachePhaseStartMs_ = 0;
+        bool discoveryDone_ = false;
+        QList<Candidate> cache_;
+        // Cache keys (address|port) whose handshake failed this run; demoted, not dropped, on save.
+        QSet<QString> cacheFailed_;
+        qint64 lastCacheSaveMs_ = -1;
 
         // Also read by the ticker and LiveState().
         std::atomic<qint64> clockStartMs_{0};
