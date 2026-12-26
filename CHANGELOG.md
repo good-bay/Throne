@@ -1,4 +1,4 @@
-#### 1.4.7-warpfull2
+#### 1.4.7-warpfull3
 
 * WARP/MASQUE endpoint search: retest the saved endpoints first, otherwise scan all ranges and save the 300 lowest-latency endpoints
 * Scan IPv4 first; IPv6 ranges are only scanned when IPv4 finds no usable endpoint

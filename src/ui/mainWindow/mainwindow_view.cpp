@@ -355,12 +355,22 @@ void MainWindow::refresh_status(const QString &traffic_update) {
     ui->checkBox_VPN->setChecked(settings->spmode_vpn);
     ui->checkBox_SystemProxy->setChecked(settings->spmode_system_proxy);
     // A checked Tun/System-proxy box sits on a light green background; unchecked restores the original.
+    // A stylesheet, not the palette: the theme's QStyleSheetStyle paints the box and ignores palette fills.
     for (auto *box : {ui->checkBox_VPN, ui->checkBox_SystemProxy}) {
-        box->setAutoFillBackground(box->isChecked());
-        QPalette palette = box->palette();
-        const bool dark = palette.color(QPalette::Window).lightness() < 128;
-        palette.setColor(QPalette::Window, QColor(dark ? QStringLiteral("#1E5631") : QStringLiteral("#BFE8C9")));
-        box->setPalette(palette);
+        if (!box->property("warpfullBaseStyleSheet").isValid()) {
+            box->setProperty("warpfullBaseStyleSheet", box->styleSheet());
+        }
+        const QString base = box->property("warpfullBaseStyleSheet").toString();
+        QString sheet = base;
+        if (box->isChecked()) {
+            const bool dark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+            const QString selector = box->objectName().isEmpty() ? QStringLiteral("QCheckBox")
+                                                                  : QStringLiteral("QCheckBox#") + box->objectName();
+            sheet = base + selector + QStringLiteral("{background-color:%1;color:%2;}")
+                                          .arg(dark ? QStringLiteral("#1E5631") : QStringLiteral("#BFE8C9"),
+                                               dark ? QStringLiteral("#D7F5DF") : QStringLiteral("#123B1E"));
+        }
+        if (box->styleSheet() != sheet) box->setStyleSheet(sheet);
     }
     if (select_mode) {
         stopStatusSpinner();
@@ -600,33 +610,20 @@ void MainWindow::refresh_proxy_list_column_size() {
             group->column_width.clear();
         }
         if (group->column_width.isEmpty()) {
-            // Widths are set, never left to Stretch or ResizeToContents: those resize later, outside m_adjustingColumns.
-            ui->profilesTableView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            // Preset widths; traffic takes the rest. Dragging a column saves all widths
+            // (sectionResized) and switches the group to the manual branch below.
             std::array<int, columnCount> widths{};
             int pinnedWidth = 0;
-            const auto *measured = static_cast<const QAbstractItemView *>(ui->profilesTableView);
-            // sizeHintForColumn only measures on-screen rows, so pin these or they jitter while scrolling.
-            for (int col : {ProfilesTableModel::ColType, ProfilesTableModel::ColLatency, ProfilesTableModel::ColExitIP,
-                            ProfilesTableModel::ColSpeed, ProfilesTableModel::ColTraffic}) {
+            for (int col = 0; col < static_cast<int>(kPresetColumnWidths.size()); ++col) {
                 if (hHeader->isSectionHidden(col)) continue;
-                const int content = qMax(measured->sizeHintForColumn(col), hHeader->sectionSizeHint(col));
-                widths[col] = qBound(hHeader->minimumSectionSize(), qMax(content, group->calculated_column_width.value(col)),
-                                     hHeader->maximumSectionSize());
+                widths[col] = qMax(kPresetColumnWidths[col], hHeader->minimumSectionSize());
                 pinnedWidth += widths[col];
             }
-            // Qt's Stretch split, remainder pixels first in visual order; Stretch alone keeps stale widths when the pins overflow.
-            QList<int> stretched;
-            for (int visual = 0; visual < columnCount; ++visual) {
-                const int col = hHeader->logicalIndex(visual);
-                if ((col == ProfilesTableModel::ColAddress || col == ProfilesTableModel::ColName) && !hHeader->isSectionHidden(col)) {
-                    stretched << col;
-                }
+            if (!hHeader->isSectionHidden(ProfilesTableModel::ColTraffic)) {
+                widths[ProfilesTableModel::ColTraffic] =
+                    qMax(hHeader->viewport()->width() - pinnedWidth, hHeader->minimumSectionSize());
             }
-            if (const int count = static_cast<int>(stretched.size()); count > 0) {
-                const int room = qMax(0, hHeader->viewport()->width() - pinnedWidth);
-                int remainder = room % count;
-                for (const int col : stretched) widths[col] = qMax(room / count, hHeader->minimumSectionSize()) + (remainder-- > 0 ? 1 : 0);
-            }
+            ui->profilesTableView->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
             group->clearCalculatedColumnWidth();
             for (int i = 0; i < columnCount; i++) {
                 if (widths[i] > 0) hHeader->resizeSection(i, widths[i]);

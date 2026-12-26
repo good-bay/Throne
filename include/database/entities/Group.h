@@ -153,7 +153,7 @@ namespace Configs
 
         QList<int> column_width;
         // Bits of ProfilesTableModel::Column; type, address, name, latency and traffic by default.
-        int visible_columns = 0x4F;
+        int visible_columns = 0x5F; // type, address, name, latency, exit IP, traffic
         QList<int> calculated_column_width; // memory only, no need to save to db
         // Members; while a kept sort runs, in its order.
         QList<int> profiles;

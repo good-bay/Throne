@@ -40,5 +40,4 @@ private:
 
     void findWarpEndpoint();
 
-    void applyWarpEndpoint(const Configs::IpListEntry &entry, bool junk, bool ownAddress);
 };

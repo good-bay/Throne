@@ -14,7 +14,7 @@ namespace Configs {
     struct RouteDns {
         QString remote_dns = "https://8.8.8.8/dns-query";
         bool remote_dns_disable_ipv6 = false;
-        QString direct_dns = "localhost";
+        QString direct_dns = "https://223.5.5.5/dns-query";
         bool direct_dns_disable_ipv6 = false;
         QString dns_final_out = "auto";
         bool enable_dns_routing = true;

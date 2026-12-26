@@ -254,6 +254,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
         setLogHighlighter(themeUsesDarkLog(theme));
         applyLogBrowserFont();
         scheduleProxyListRefresh();
+        refresh_status();
     });
     SetUserLogSink([=,this](const QString &log) {
         append_log(log);
@@ -359,6 +360,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
 
     designMinimumSize = minimumSize();
     applyTopBarMetrics();
+    // Open at the panel's minimum size, whatever size the last session saved.
+    setWindowState(windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+    resize(minimumSize());
 
     ui->menubar->setVisible(false);
     ui->data_view->setAccessibleName(tr("Status"));
@@ -539,7 +543,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
         group->column_width.clear();
         auto *header = ui->profilesTableView->horizontalHeader();
         for (int i = 0; i < header->count(); i++) {
-            group->column_width.push_back(header->isSectionHidden(i) ? savedWidths.value(i, 0) : header->sectionSize(i));
+            group->column_width.push_back(header->isSectionHidden(i) ? savedWidths.value(i, i < static_cast<int>(kPresetColumnWidths.size()) ? kPresetColumnWidths[i] : 0) : header->sectionSize(i));
         }
         if (m_columnWidthGroup != group) saveColumnWidths();
         m_columnWidthGroup = group;

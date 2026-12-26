@@ -132,20 +132,6 @@ void EditMasque::findWarpEndpoint() {
     if (draft == nullptr) return;
     const QString origin = DialogWarpFinder::OverrideOrigin(draft);
     auto *finder = new DialogWarpFinder(draft, origin, get_edit_dialog ? get_edit_dialog() : window());
-    connect(finder, &DialogWarpFinder::endpointChosen, this, [this, origin](const Configs::IpListEntry &entry, bool, bool http2) {
-        applyWarpEndpoint(entry, http2, !origin.isEmpty());
-    });
     finder->show();
 }
 
-void EditMasque::applyWarpEndpoint(const Configs::IpListEntry &entry, bool http2, bool ownAddress) {
-    QString previous = get_edit_text_serverAddress ? get_edit_text_serverAddress().trimmed() : QString();
-    UnwrapIPV6Host(previous);
-    // The search kept the old host name as SNI; an empty SNI would become the new address.
-    if (!previous.isEmpty() && !IsIpAddress(previous) && get_edit_text_sni && set_edit_text_sni && get_edit_text_sni().trimmed().isEmpty())
-        set_edit_text_sni(previous);
-    if (set_edit_text_serverAddress) set_edit_text_serverAddress(entry.cidr);
-    if (set_edit_text_serverPort) set_edit_text_serverPort(QString::number(entry.port > 0 ? entry.port : kEditMasqueDefaultPort));
-    if (http2 && ui->http_version->currentIndex() == kHttp3Only) ui->http_version->setCurrentIndex(kHttp3Fallback);
-    if (ownAddress && use_own_endpoint) use_own_endpoint();
-}

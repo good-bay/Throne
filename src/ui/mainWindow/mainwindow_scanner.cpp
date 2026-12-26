@@ -81,84 +81,9 @@ void MainWindow::on_menu_find_warp_endpoint_triggered() {
         mainWindowScannerNotice(this, title, error);
         return;
     }
-    auto *finder = new DialogWarpFinder(base, DialogWarpFinder::OverrideOrigin(profile), this, true);
-    connect(finder, &DialogWarpFinder::endpointChosen, this, [this, id = profile->id](const Configs::IpListEntry &entry, bool junk, bool http2) {
-        applyFoundWarpEndpoint(id, entry, junk, http2);
-    });
-    connect(finder, &DialogWarpFinder::endpointsChosen, this,
-            [this, id = profile->id](const QList<Configs::IpListEntry> &entries, bool junk, bool http2) {
-                generateWarpProfiles(id, entries, junk, http2);
-            });
+    // The dialog generates the checked endpoints (or the lowest-latency one) into
+    // this profile's group itself, the same as from the profile editor.
+    auto *finder = new DialogWarpFinder(base, DialogWarpFinder::OverrideOrigin(profile), this);
     finder->show();
 }
 
-void MainWindow::applyFoundWarpEndpoint(int profileId, const Configs::IpListEntry &entry, bool junk, bool http2) {
-    const auto title = tr("Find WARP endpoint");
-    const auto profile = Configs::dataManager->profilesRepo->GetProfile(profileId);
-    if (profile == nullptr || profile->outbound == nullptr) {
-        mainWindowScannerNotice(this, title, tr("The profile was deleted meanwhile."));
-        return;
-    }
-    const QString name = profile->outbound->name;
-    // The editor would overwrite the change with its own copy on OK.
-    if (Engine::IsBeingEdited(Engine::EditTarget::Profile, profileId)) {
-        mainWindowScannerNotice(this, title, tr("\"%1\" is open in an editor; close it and try again.").arg(name));
-        return;
-    }
-    if (!Scanner::ApplyWarpEndpoint(*profile, entry, junk, http2)) {
-        mainWindowScannerNotice(this, title, tr("\"%1\" is no longer a WARP profile.").arg(name));
-        return;
-    }
-    profile->ClearTestResults();
-    if (Engine::ProfileService::Save({profile})) mainWindowScannerNotice(this, title, tr("The profile was deleted meanwhile."));
-}
-
-void MainWindow::generateWarpProfiles(int profileId, const QList<Configs::IpListEntry> &entries, bool junk, bool http2) {
-    const auto title = tr("Find WARP endpoint");
-    const auto source = Configs::dataManager->profilesRepo->GetProfile(profileId);
-    if (source == nullptr || source->outbound == nullptr) {
-        mainWindowScannerNotice(this, title, tr("The profile was deleted meanwhile."));
-        return;
-    }
-    if (Engine::IsBeingEdited(Engine::EditTarget::Profile, profileId)) {
-        mainWindowScannerNotice(this, title, tr("\"%1\" is open in an editor; close it and try again.").arg(source->outbound->name));
-        return;
-    }
-    QList<std::shared_ptr<Configs::Profile>> clones;
-    for (const auto &entry : entries) {
-        auto clone = Configs::ProfilesRepo::NewProfile(source->type);
-        if (clone->outbound == nullptr || clone->outbound->invalid ||
-            !clone->outbound->ParseFromJson(source->outbound->ExportToJson())) {
-            continue;
-        }
-        clone->gid = source->gid;
-        clone->endpoint = source->endpoint;
-        if (!Scanner::ApplyWarpEndpoint(*clone, entry, junk, http2)) continue;
-        const QString host = entry.cidr.section(QLatin1Char('/'), 0, 0);
-        clone->name = QStringLiteral("%1 %2").arg(source->name, entry.port > 0 ? QStringLiteral("%1:%2").arg(host).arg(entry.port) : host);
-        clone->outbound->name = clone->name;
-        clone->ClearTestResults();
-        if (entry.latencyMs > 0) {
-            clone->latency = entry.latencyMs;
-            clone->latency_at = QDateTime::currentSecsSinceEpoch();
-        }
-        clones << clone;
-    }
-    if (clones.isEmpty()) {
-        mainWindowScannerNotice(this, title, tr("No profile could be generated."));
-        return;
-    }
-    if (!Configs::dataManager->profilesRepo->AddProfileBatch(clones, source->gid)) {
-        mainWindowScannerNotice(this, title, tr("The profiles could not be saved."));
-        return;
-    }
-    QList<int> ids;
-    for (const auto &clone : clones) ids << clone->id;
-    // Keep a sorted group sorted, as the import sink does; the list is redrawn below.
-    if (const auto group = Configs::dataManager->groupsRepo->GetGroup(source->gid);
-        group != nullptr && group->Reposition(ids)) {
-        Configs::dataManager->groupsRepo->Save(group);
-    }
-    refresh_proxy_list({}, true);
-    MW_show_log(tr("Generated %n WARP profile(s)", nullptr, static_cast<int>(clones.size())));
-}

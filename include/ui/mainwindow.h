@@ -346,6 +346,11 @@ private:
     QTimer *m_columnWidthSave = nullptr;
     void saveColumnWidths();
 
+    // Preset profile column widths measured from the user's minimum-size screenshot
+    // (type, address, name, latency, exit IP, speed; traffic was 101 there);
+    // traffic takes the remaining viewport width. Dragging saves the user's widths per group.
+    static constexpr std::array<int, 6> kPresetColumnWidths = {82, 194, 117, 77, 147, 90};
+
     bool m_profilesTableHadFocus = false;
     int m_profilesScrollValue = 0;
 
@@ -426,8 +431,6 @@ private:
     // The one selected profile when it is a WARP profile, else nullptr.
     std::shared_ptr<Configs::Profile> warpFinderTarget();
 
-    void applyFoundWarpEndpoint(int profileId, const Configs::IpListEntry &entry, bool junk, bool http2);
-    void generateWarpProfiles(int profileId, const QList<Configs::IpListEntry> &entries, bool junk, bool http2);
 
     // View slots of ConnectionManager and VpnAuthController, in mainwindow_view.cpp.
     void showRestartReasons();

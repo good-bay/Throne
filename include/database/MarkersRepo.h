@@ -19,6 +19,7 @@ namespace Configs {
         inline constexpr auto SimpleDownload5mb = "migration.simple_dl_url_5mb";
         inline constexpr auto UrlTestTimeout5s = "migration.url_test_timeout_5s";
         inline constexpr auto TailscaleStatePerProfile = "migration.tailscale_state_per_profile";
+        inline constexpr auto WarpfullPanelAndDirectDns = "migration.warpfull_panel_direct_dns";
     }
 
     class MarkersRepo {

@@ -198,24 +198,6 @@ void EditWireguard::findWarpEndpoint() {
     if (draft == nullptr) return;
     const QString origin = DialogWarpFinder::OverrideOrigin(draft);
     auto *finder = new DialogWarpFinder(draft, origin, get_edit_dialog ? get_edit_dialog() : window());
-    connect(finder, &DialogWarpFinder::endpointChosen, this, [this, origin](const Configs::IpListEntry &entry, bool junk, bool) {
-        applyWarpEndpoint(entry, junk, !origin.isEmpty());
-    });
     finder->show();
 }
 
-void EditWireguard::applyWarpEndpoint(const Configs::IpListEntry &entry, bool junk, bool ownAddress) {
-    if (ent == nullptr) return;
-    if (set_edit_text_serverAddress) set_edit_text_serverAddress(entry.cidr);
-    if (set_edit_text_serverPort && entry.port > 0) set_edit_text_serverPort(QString::number(entry.port));
-    if (junk && !ui->enable_amnezia->isChecked()) {
-        // Values go into ent as Amnezia Options writes them; the switch waits in the checkbox, so a cancel leaves it off.
-        auto *wireguard = ent->Wireguard();
-        const bool enabled = wireguard->enable_amnezia;
-        Scanner::ApplyWarpJunk(*wireguard);
-        wireguard->enable_amnezia = enabled;
-        ui->enable_amnezia->setChecked(true);
-        if (form) form->revalidate(ui->enable_amnezia);
-    }
-    if (ownAddress && use_own_endpoint) use_own_endpoint();
-}

@@ -70,6 +70,30 @@ namespace Configs {
             if (!dataManager->markersRepo->IsMarked(Markers::WarpWireGuard8Ranges) && Scanner::DefaultIpLists::MigrateWarpWireGuard8Ranges())
                 dataManager->markersRepo->Mark(Markers::WarpWireGuard8Ranges);
         }
+        // Once only: the panel preset (minimum-size window, preset column widths) and the AliDNS DoH
+        // direct-DNS default. A direct DNS the user changed to anything but the old "localhost"
+        // default is left alone; column widths the user drags afterwards are saved as before.
+        if (!dataManager->markersRepo->IsMarked(Markers::WarpfullPanelAndDirectDns)) {
+            if (dataManager->settingsRepo->direct_dns.trimmed() == QStringLiteral("localhost")) {
+                dataManager->settingsRepo->direct_dns = QStringLiteral("https://223.5.5.5/dns-query");
+                dataManager->settingsRepo->Save();
+            }
+            for (const int id : dataManager->routesRepo->GetAllRouteProfileIds()) {
+                const auto route = dataManager->routesRepo->GetRouteProfile(id);
+                if (route != nullptr && route->customDns && route->dns && route->dns->direct_dns.trimmed() == QStringLiteral("localhost")) {
+                    route->dns->direct_dns = QStringLiteral("https://223.5.5.5/dns-query");
+                    dataManager->routesRepo->Save(route);
+                }
+            }
+            for (const int id : dataManager->groupsRepo->GetAllGroupIds()) {
+                const auto group = dataManager->groupsRepo->GetGroup(id);
+                if (group == nullptr) continue;
+                group->column_width.clear();
+                group->visible_columns |= (1 << 4); // exit IP column
+                dataManager->groupsRepo->SaveView(group);
+            }
+            dataManager->markersRepo->Mark(Markers::WarpfullPanelAndDirectDns);
+        }
     }
 
     QString FindCoreRealPath() {

@@ -4936,13 +4936,21 @@ Close without saving?</source>
         <source>Select none</source>
         <translation>取消全选</translation>
     </message>
-    <message>
-        <source>Generate selected profiles</source>
-        <translation>生成选中节点</translation>
+    <message numerus="yes">
+        <source>%n endpoint(s) checked</source>
+        <translation>
+            <numerusform>已勾选 %n 个端点</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Generated %n WARP profile(s)</source>
+        <translation>
+            <numerusform>已生成 %n 个 WARP 节点</numerusform>
+        </translation>
     </message>
     <message>
-        <source>Generate selected profiles (%1)</source>
-        <translation>生成选中节点（%1个）</translation>
+        <source>No profile could be generated.</source>
+        <translation>无法生成节点。</translation>
     </message>
     <message>
         <source>The search could not be started</source>
@@ -4973,16 +4981,16 @@ Close without saving?</source>
         </translation>
     </message>
     <message>
-        <source>Plain WireGuard is blocked on this network, but it gets through with AmneziaWG junk packets. Using an endpoint turns them on.</source>
-        <translation>这个网络会阻断普通 WireGuard 流量，但 AmneziaWG 的填充数据包可以通过。使用端点时会开启这些数据包。</translation>
+        <source>Plain WireGuard is blocked on this network, but it gets through with AmneziaWG junk packets. Using an endpoint turns them on for the generated profiles.</source>
+        <translation>这个网络会阻断普通 WireGuard 流量，但 AmneziaWG 的填充数据包可以通过。使用端点时，生成的节点会开启这些数据包。</translation>
     </message>
     <message>
-        <source>HTTP/3 is blocked on this network, but HTTP/2 gets through. Using an endpoint turns on the fallback to HTTP/2.</source>
-        <translation>这个网络会阻断 HTTP/3，但 HTTP/2 可以通过。使用端点时，启用“回退到 HTTP/2”机制。</translation>
+        <source>HTTP/3 is blocked on this network, but HTTP/2 gets through. Using an endpoint turns on the fallback to HTTP/2 for the generated profiles.</source>
+        <translation>这个网络会阻断 HTTP/3，但 HTTP/2 可以通过。使用端点时，生成的节点启用“回退到 HTTP/2”机制。</translation>
     </message>
     <message>
-        <source>This profile dials %1 instead of its own address. Using an endpoint switches it back to its own address.</source>
-        <translation>这个配置档拨号连接到 %1 而不是其自身地址。使用端点时切回连接其自身地址。</translation>
+        <source>This profile dials %1 instead of its own address. Generated profiles use their own address.</source>
+        <translation>这个配置档拨号连接到 %1 而不是其自身地址。生成的节点使用其自身地址。</translation>
     </message>
     <message>
         <source>Stop</source>

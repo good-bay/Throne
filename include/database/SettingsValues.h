@@ -211,7 +211,7 @@ namespace Configs {
         qint64 route_auto_update_last = 0;
         QString remote_dns = "https://8.8.8.8/dns-query";
         bool remote_dns_disable_ipv6 = false;
-        QString direct_dns = "localhost";
+        QString direct_dns = "https://223.5.5.5/dns-query";
         bool direct_dns_disable_ipv6 = false;
         // Servers typed into the remote / direct DNS fields, newest first.
         QStringList remote_dns_history = {};

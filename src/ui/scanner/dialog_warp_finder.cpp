@@ -1,6 +1,9 @@
 #include "include/ui/scanner/dialog_warp_finder.h"
 
+#include <climits>
+#include <QDateTime>
 #include <QDialogButtonBox>
+#include <QMessageBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -21,6 +24,13 @@
 
 #include "include/configs/EndpointOverride.h"
 #include "include/database/DatabaseManager.h"
+#include "include/database/GroupsRepo.h"
+#include "include/database/ProfilesRepo.h"
+#include "include/database/entities/Group.h"
+#include "include/engine/EngineEvents.h"
+#include "include/engine/EngineHost.h"
+#include "include/engine/tests/TestRunner.h"
+#include "include/scanner/ScanProfiles.h"
 #include "include/database/SettingsRepo.h"
 #include "include/database/entities/Profile.h"
 #include "include/global/Utils.hpp"
@@ -67,8 +77,8 @@ namespace {
     }
 }
 
-DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, const QString &overrideOrigin_, QWidget *parent, bool canGenerate_)
-    : QDialog(parent), base(std::move(base_)), overrideOrigin(overrideOrigin_), canGenerate(canGenerate_) {
+DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, const QString &overrideOrigin_, QWidget *parent)
+    : QDialog(parent), base(std::move(base_)), overrideOrigin(overrideOrigin_) {
     setWindowTitle(tr("Find WARP endpoint"));
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowModality(Qt::WindowModal);
@@ -149,32 +159,27 @@ DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, cons
     useButton->setDefault(true);
     useButton->setEnabled(false);
     buttonRow->addWidget(runButton);
-    if (canGenerate) {
-        selectAllButton = new QPushButton(tr("Select all"), this);
-        selectAllButton->setAutoDefault(false);
-        selectNoneButton = new QPushButton(tr("Select none"), this);
-        selectNoneButton->setAutoDefault(false);
-        generateButton = new QPushButton(tr("Generate selected profiles"), this);
-        generateButton->setAutoDefault(false);
-        generateButton->setEnabled(false);
-        buttonRow->addWidget(selectAllButton);
-        buttonRow->addWidget(selectNoneButton);
-        buttonRow->addWidget(generateButton);
-        connect(selectAllButton, &QPushButton::clicked, this, [this] {
-            for (const auto &hit : shownHits) checkedKeys.insert(warpFinderKey(hit.entry));
-            // showHits early-outs on identical hits; force the check states by rebuilding.
-            shownHits.clear();
-            refresh();
-            updateGenerateButton();
-        });
-        connect(selectNoneButton, &QPushButton::clicked, this, [this] {
-            checkedKeys.clear();
-            shownHits.clear();
-            refresh();
-            updateGenerateButton();
-        });
-        connect(generateButton, &QPushButton::clicked, this, [this] { generateChecked(); });
-    }
+    selectAllButton = new QPushButton(tr("Select all"), this);
+    selectAllButton->setAutoDefault(false);
+    selectNoneButton = new QPushButton(tr("Select none"), this);
+    selectNoneButton->setAutoDefault(false);
+    checkedLabel = new QLabel(this);
+    buttonRow->addWidget(selectAllButton);
+    buttonRow->addWidget(selectNoneButton);
+    buttonRow->addWidget(checkedLabel);
+    connect(selectAllButton, &QPushButton::clicked, this, [this] {
+        for (const auto &hit : shownHits) checkedKeys.insert(warpFinderKey(hit.entry));
+        // showHits early-outs on identical hits; force the check states by rebuilding.
+        shownHits.clear();
+        refresh();
+        updateCheckedLabel();
+    });
+    connect(selectNoneButton, &QPushButton::clicked, this, [this] {
+        checkedKeys.clear();
+        shownHits.clear();
+        refresh();
+        updateCheckedLabel();
+    });
     buttonRow->addWidget(buttons, 1);
     layout->addLayout(buttonRow);
 
@@ -193,12 +198,11 @@ DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, cons
         const QString key = item->data(kWarpFinderEndpointColumn, kWarpFinderKeyRole).toString();
         if (item->checkState(kWarpFinderCheckColumn) == Qt::Checked) checkedKeys.insert(key);
         else checkedKeys.remove(key);
-        updateGenerateButton();
+        updateCheckedLabel();
     });
     connect(resultsView, &QTreeWidget::itemSelectionChanged, this, [this] {
-        const bool any = !resultsView->selectedItems().isEmpty();
-        if (!populating) selectionByUser = any;
-        useButton->setEnabled(any);
+        if (!populating) selectionByUser = !resultsView->selectedItems().isEmpty();
+        useButton->setEnabled(!shownHits.isEmpty());
     });
 
     auto *manager = Scanner::ScanManager::instance();
@@ -242,7 +246,7 @@ void DialogWarpFinder::start() {
     startError.clear();
     selectionByUser = false;
     checkedKeys.clear();
-    updateGenerateButton();
+    updateCheckedLabel();
     showHits({});
     clock.start();
     QString error;
@@ -322,10 +326,10 @@ void DialogWarpFinder::refresh() {
                       "turns them on.");
     }
     if (live.warpHttp2) {
-        notices << tr("HTTP/3 is blocked on this network, but HTTP/2 gets through. Using an endpoint turns on the fallback to HTTP/2.");
+        notices << tr("HTTP/3 is blocked on this network, but HTTP/2 gets through. Using an endpoint turns on the fallback to HTTP/2 for the generated profiles.");
     }
     if (!overrideOrigin.isEmpty()) {
-        notices << tr("This profile dials %1 instead of its own address. Using an endpoint switches it back to its own address.")
+        notices << tr("This profile dials %1 instead of its own address. Generated profiles use their own address.")
                        .arg(overrideOrigin);
     }
     noticeLabel->setText(notices.join(QLatin1Char('\n')));
@@ -368,10 +372,8 @@ void DialogWarpFinder::showHits(const QList<Scanner::WarpHit> &hits) {
         }
         const QString key = warpFinderKey(entry);
         item->setData(kWarpFinderEndpointColumn, kWarpFinderKeyRole, key);
-        if (canGenerate) {
-            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-            item->setCheckState(kWarpFinderCheckColumn, checkedKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
-        }
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(kWarpFinderCheckColumn, checkedKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
         if (select == nullptr && !keep.isEmpty() && key == keep) select = item;
     }
     shownHits = ordered;
@@ -383,8 +385,8 @@ void DialogWarpFinder::showHits(const QList<Scanner::WarpHit> &hits) {
         if (!ordered.isEmpty() && Scanner::NodePasses(nodeFilter, ordered.first().node)) select = resultsView->topLevelItem(0);
     }
     if (select != nullptr) resultsView->setCurrentItem(select);
-    useButton->setEnabled(!resultsView->selectedItems().isEmpty());
-    updateGenerateButton();
+    useButton->setEnabled(!shownHits.isEmpty());
+    updateCheckedLabel();
 }
 
 void DialogWarpFinder::filterChanged() {
@@ -404,36 +406,99 @@ void DialogWarpFinder::runClicked() {
     start();
 }
 
-void DialogWarpFinder::updateGenerateButton() {
-    if (generateButton == nullptr) return;
+void DialogWarpFinder::updateCheckedLabel() {
+    if (checkedLabel == nullptr) return;
     int count = 0;
     for (const auto &hit : shownHits) {
         if (checkedKeys.contains(warpFinderKey(hit.entry))) ++count;
     }
-    generateButton->setEnabled(count > 0);
-    generateButton->setText(count > 0 ? tr("Generate selected profiles (%1)").arg(count) : tr("Generate selected profiles"));
+    checkedLabel->setText(tr("%n endpoint(s) checked", nullptr, count));
 }
 
-void DialogWarpFinder::generateChecked() {
+void DialogWarpFinder::useSelected() {
+    if (shownHits.isEmpty()) return;
     QList<Configs::IpListEntry> entries;
     for (const auto &hit : shownHits) {
         if (checkedKeys.contains(warpFinderKey(hit.entry))) entries << hit.entry;
     }
-    if (entries.isEmpty()) return;
+    if (entries.isEmpty()) {
+        // Nothing checked: only the lowest-latency endpoint that passes the node filter
+        // (shownHits is best-first within the passing part), else the lowest overall.
+        const Scanner::WarpHit *best = nullptr;
+        for (const auto &hit : shownHits) {
+            if (!Scanner::NodePasses(nodeFilter, hit.node)) continue;
+            const int latency = hit.entry.latencyMs > 0 ? hit.entry.latencyMs : INT_MAX;
+            const int bestLatency = best != nullptr && best->entry.latencyMs > 0 ? best->entry.latencyMs : INT_MAX;
+            if (best == nullptr || latency < bestLatency) best = &hit;
+        }
+        if (best == nullptr) {
+            for (const auto &hit : shownHits) {
+                const int latency = hit.entry.latencyMs > 0 ? hit.entry.latencyMs : INT_MAX;
+                const int bestLatency = best != nullptr && best->entry.latencyMs > 0 ? best->entry.latencyMs : INT_MAX;
+                if (best == nullptr || latency < bestLatency) best = &hit;
+            }
+        }
+        if (best == nullptr) return;
+        entries << best->entry;
+    }
     const auto live = runId < 0 ? Scanner::ScanManager::instance()->LiveState(runId) : Scanner::ScanLiveState{};
     forgetRun();
-    emit endpointsChosen(entries, live.warpJunk, live.warpHttp2);
+    generateEntries(entries, live.warpJunk, live.warpHttp2);
     accept();
 }
 
-void DialogWarpFinder::useSelected() {
-    const auto selected = resultsView->selectedItems();
-    if (selected.isEmpty()) return;
-    const int row = resultsView->indexOfTopLevelItem(selected.first());
-    if (row < 0 || row >= shownHits.size()) return;
-    const auto entry = shownHits.at(row).entry;
-    const auto live = runId < 0 ? Scanner::ScanManager::instance()->LiveState(runId) : Scanner::ScanLiveState{};
-    forgetRun();
-    emit endpointChosen(entry, live.warpJunk, live.warpHttp2);
-    accept();
+void DialogWarpFinder::generateEntries(const QList<Configs::IpListEntry> &entries, bool junk, bool http2) {
+    // The source group: the base profile's group (an editor draft carries it too);
+    // a draft without a valid group falls back to the current group.
+    int gid = base != nullptr ? base->gid : -1;
+    if (Configs::dataManager->groupsRepo->GetGroup(gid) == nullptr) {
+        gid = Configs::dataManager->settingsRepo->current_group;
+    }
+    if (base == nullptr || base->outbound == nullptr ||
+        Configs::dataManager->groupsRepo->GetGroup(gid) == nullptr) {
+        QMessageBox::warning(this, tr("Find WARP endpoint"), tr("No profile could be generated."));
+        return;
+    }
+    QList<std::shared_ptr<Configs::Profile>> clones;
+    for (const auto &entry : entries) {
+        auto clone = Configs::ProfilesRepo::NewProfile(base->type);
+        if (clone->outbound == nullptr || clone->outbound->invalid ||
+            !clone->outbound->ParseFromJson(base->outbound->ExportToJson())) {
+            continue;
+        }
+        clone->gid = gid;
+        clone->endpoint = base->endpoint;
+        if (!Scanner::ApplyWarpEndpoint(*clone, entry, junk, http2)) continue;
+        const QString host = entry.cidr.section(QLatin1Char('/'), 0, 0);
+        const QString suffix = entry.port > 0 ? QStringLiteral("%1:%2").arg(host).arg(entry.port) : host;
+        const QString baseName = !base->outbound->name.isEmpty() ? base->outbound->name : base->name;
+        clone->name = baseName.isEmpty() ? suffix : QStringLiteral("%1 %2").arg(baseName, suffix);
+        clone->outbound->name = clone->name;
+        clone->ClearTestResults();
+        if (entry.latencyMs > 0) {
+            clone->latency = entry.latencyMs;
+            clone->latency_at = QDateTime::currentSecsSinceEpoch();
+        }
+        clones << clone;
+    }
+    if (clones.isEmpty() || !Configs::dataManager->profilesRepo->AddProfileBatch(clones, gid)) {
+        QMessageBox::warning(this, tr("Find WARP endpoint"), tr("No profile could be generated."));
+        return;
+    }
+    QList<int> ids;
+    for (const auto &clone : clones) ids << clone->id;
+    if (const auto group = Configs::dataManager->groupsRepo->GetGroup(gid);
+        group != nullptr && group->Reposition(ids)) {
+        Configs::dataManager->groupsRepo->Save(group);
+    }
+    Engine::EngineEvents::ProfilesChanged(ids);
+    MW_show_log(tr("Generated %n WARP profile(s)", nullptr, static_cast<int>(clones.size())));
+    // Generated profiles get exit IP and latency tested automatically, in that order.
+    if (auto *host = Engine::host(); host != nullptr && host->tests() != nullptr) {
+        host->tests()->queueIpTests(ids, [ids] {
+            if (auto *h = Engine::host(); h != nullptr && h->tests() != nullptr) {
+                h->tests()->queueUrlTests(ids, {}, true);
+            }
+        }, true);
+    }
 }
