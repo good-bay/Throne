@@ -197,6 +197,12 @@ func runAttached(attached elevation.Attached) {
 }
 
 func main() {
+	// On Windows these would replace the system certificate store for Go TLS and break
+	// verification (DoH included) when another program left them set (#2290).
+	if runtime.GOOS == "windows" {
+		os.Unsetenv("SSL_CERT_FILE")
+		os.Unsetenv("SSL_CERT_DIR")
+	}
 	// Before anything prints: stdout is the guard's protocol channel and the --check line.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {

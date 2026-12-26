@@ -339,7 +339,7 @@ namespace Engine {
             m_coreSupervisor->start(bootStart->profileId);
         } else {
             const auto &startSettings = Configs::dataManager->settingsRepo;
-            m_coreSupervisor->start(startSettings->remember_enable && startSettings->remember_id >= 0 ? startSettings->remember_id : -1);
+            m_coreSupervisor->start(startSettings->remember_enable && startSettings->resume_armed && startSettings->remember_id >= 0 ? startSettings->remember_id : -1);
         }
 
         m_apiReady = true;

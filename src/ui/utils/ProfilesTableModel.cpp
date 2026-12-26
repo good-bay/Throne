@@ -4,6 +4,7 @@
 #include "include/configs/common/Outbound.h"
 #include "include/ui/setting/ThemeManager.hpp"
 #include "include/ui/utils/LatencyGrade.h"
+#include "include/ui/utils/MotionPrefs.h"
 #include "include/ui/utils/ServiceCheckHtml.h"
 #include <QApplication>
 #include <QJsonArray>
@@ -185,11 +186,18 @@ QVariant ProfilesTableModel::data(const QModelIndex &index, int role) const {
             const QColor color = latencyColor(profile->latency, text);
             if (color.isValid()) return color;
         }
-        if (!running) return {};
-        return tokens.runningRow.isValid() ? tokens.onRunningRow : QApplication::palette().link().color();
+        if (running && (index.column() == ColType || index.column() == ColAddress || index.column() == ColName)) {
+            const bool dark = QApplication::palette().color(QPalette::Base).lightness() < 128;
+            return QColor(dark ? QStringLiteral("#D7F5DF") : QStringLiteral("#123B1E"));
+        }
+        return {};
     }
     if (role == Qt::BackgroundRole) {
-        if (isRunning && tokens.runningRow.isValid()) return tokens.runningRow;
+        // The running profile is marked green on Type/Address/Name only; other columns keep their own fill.
+        if (isRunning && (index.column() == ColType || index.column() == ColAddress || index.column() == ColName)) {
+            const bool dark = QApplication::palette().color(QPalette::Base).lightness() < 128;
+            return QColor(dark ? QStringLiteral("#1E5631") : QStringLiteral("#BFE8C9"));
+        }
         if (isPinnedRow(index.row())) return tokens.pinnedRow;
     }
     return {};

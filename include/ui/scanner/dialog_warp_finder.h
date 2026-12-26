@@ -3,6 +3,7 @@
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <memory>
 
@@ -26,7 +27,7 @@ class DialogWarpFinder : public QDialog {
 
 public:
     // overrideOrigin: the endpoint source the profile dials instead of its own address, empty when there is none.
-    DialogWarpFinder(std::shared_ptr<Configs::Profile> base, const QString &overrideOrigin, QWidget *parent);
+    DialogWarpFinder(std::shared_ptr<Configs::Profile> base, const QString &overrideOrigin, QWidget *parent, bool canGenerate = false);
 
     ~DialogWarpFinder() override;
 
@@ -37,6 +38,9 @@ public:
 
 signals:
     void endpointChosen(const Configs::IpListEntry &entry, bool junk, bool http2);
+
+    // The checked endpoints, one new profile each; only offered when canGenerate.
+    void endpointsChosen(const QList<Configs::IpListEntry> &entries, bool junk, bool http2);
 
 private:
     const std::shared_ptr<Configs::Profile> base;
@@ -49,6 +53,8 @@ private:
     Scanner::NodeFilter nodeFilter;
     Scanner::NodeFilter shownFilter;
     bool selectionByUser = false;
+    const bool canGenerate;
+    QSet<QString> checkedKeys;
     bool populating = false;
 
     QLabel *statusLabel;
@@ -62,6 +68,9 @@ private:
     QLabel *placeholderLabel;
     QPushButton *runButton;
     QPushButton *useButton;
+    QPushButton *generateButton = nullptr;
+    QPushButton *selectAllButton = nullptr;
+    QPushButton *selectNoneButton = nullptr;
     QTimer *refreshTimer;
 
     void start();
@@ -79,4 +88,8 @@ private:
     void runClicked();
 
     void useSelected();
+
+    void generateChecked();
+
+    void updateGenerateButton();
 };

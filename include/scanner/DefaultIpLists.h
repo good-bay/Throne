@@ -27,4 +27,9 @@ namespace Scanner::DefaultIpLists {
     // Gives the WARP WireGuard, Iran and Russia lists their 2026-11 seeds where they still hold the old seed exactly.
     // True when done or there is nothing to do; false when a rewrite failed.
     bool MigrateListSeedsNov2026();
+
+    // Merges the current WireGuard seed (8.x ranges first) into an existing list: missing seed ranges are
+    // added, seed ranges move to the front in seed order, custom entries keep their order after them, and
+    // exact duplicates collapse. A deleted list stays deleted. True when done or nothing to do.
+    bool MigrateWarpWireGuard8Ranges();
 } // namespace Scanner::DefaultIpLists

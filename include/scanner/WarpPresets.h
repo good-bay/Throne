@@ -5,7 +5,26 @@
 
 // The ranges seed editable IP lists, since Cloudflare changes them silently; the port lists drive WARP port discovery.
 namespace Scanner::WarpPresets {
+    // The 8.x ranges answer fastest on the user's network, so they lead the list and scan first.
+    inline const QStringList kWireGuard8Ranges = {
+        QStringLiteral("8.6.112.0/24"),
+        QStringLiteral("8.34.70.0/24"),
+        QStringLiteral("8.34.146.0/24"),
+        QStringLiteral("8.35.211.0/24"),
+        QStringLiteral("8.39.125.0/24"),
+        QStringLiteral("8.39.204.0/24"),
+        QStringLiteral("8.39.214.0/24"),
+        QStringLiteral("8.47.69.0/24"),
+    };
     inline const QStringList kWireGuardRanges = {
+        QStringLiteral("8.6.112.0/24"),
+        QStringLiteral("8.34.70.0/24"),
+        QStringLiteral("8.34.146.0/24"),
+        QStringLiteral("8.35.211.0/24"),
+        QStringLiteral("8.39.125.0/24"),
+        QStringLiteral("8.39.204.0/24"),
+        QStringLiteral("8.39.214.0/24"),
+        QStringLiteral("8.47.69.0/24"),
         QStringLiteral("162.159.192.0/24"),
         QStringLiteral("162.159.193.0/24"),
         QStringLiteral("162.159.195.0/24"),

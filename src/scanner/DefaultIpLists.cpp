@@ -7,6 +7,7 @@
 
 #include <QCryptographicHash>
 #include <QFile>
+#include <QSet>
 
 #include <algorithm>
 
@@ -152,5 +153,44 @@ namespace Scanner::DefaultIpLists {
             }
         }
         return ok;
+    }
+
+    bool MigrateWarpWireGuard8Ranges() {
+        const int id = defaultIpListFind(kWarpWireGuardName);
+        if (id < 0) return true;
+        const auto entries = Configs::dataManager->ipListsRepo->GetEntries(id);
+        const auto seed = Scanner::EntriesFromCidrs(Scanner::WarpPresets::kWireGuardRanges, 0);
+        const auto keyOf = [](const Configs::IpListEntry &entry) {
+            return entry.cidr + QLatin1Char('|') + QString::number(entry.port);
+        };
+        QSet<QString> seedKeys;
+        for (const auto &entry : seed) seedKeys.insert(keyOf(entry));
+        QList<Configs::IpListEntry> migrated;
+        QSet<QString> seen;
+        // Seed ranges first, in seed order (8.x leads); a portless seed entry already present is reused as-is.
+        for (const auto &wanted : seed) {
+            const auto it = std::find_if(entries.cbegin(), entries.cend(), [&](const Configs::IpListEntry &entry) {
+                return keyOf(entry) == keyOf(wanted);
+            });
+            const auto &entry = it == entries.cend() ? wanted : *it;
+            if (!seen.contains(keyOf(entry))) {
+                seen.insert(keyOf(entry));
+                migrated << entry;
+            }
+        }
+        // Custom entries keep their relative order; exact duplicates collapse.
+        for (const auto &entry : entries) {
+            if (seedKeys.contains(keyOf(entry)) || seen.contains(keyOf(entry))) continue;
+            seen.insert(keyOf(entry));
+            migrated << entry;
+        }
+        if (migrated.size() == entries.size()) {
+            bool same = true;
+            for (qsizetype i = 0; i < migrated.size(); ++i) {
+                if (keyOf(migrated[i]) != keyOf(entries[i])) { same = false; break; }
+            }
+            if (same) return true;
+        }
+        return Configs::dataManager->ipListsRepo->ReplaceEntries(id, migrated);
     }
 } // namespace Scanner::DefaultIpLists

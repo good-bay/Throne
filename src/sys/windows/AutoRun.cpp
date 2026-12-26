@@ -8,8 +8,6 @@
 #include <vector>
 #include "include/global/Configs.hpp"
 #include "include/global/Logger.hpp"
-#include "include/sys/CoreElevation.hpp"
-#include "include/sys/windows/guihelper.h"
 
 #include "3rdparty/WinCommander.hpp"
 
@@ -68,10 +66,11 @@ static QString userTaskName(const QString &exePath = QCoreApplication::applicati
     return autoRunTaskName(autoRunExeKey(exePath) + "|" + autoRunUserSid());
 }
 
-// With a current core elevation grant Throne itself starts as a standard user.
+// No admin stickiness: the logon task always starts Throne as a standard user, even when it is
+// registered from an elevated session. AutoRun_FixTaskIfNeeded rewrites an older HighestAvailable
+// task to LeastPrivilege. Elevation is requested only when a feature needs it (Tun mode).
 static bool autoRunElevated() {
-    return Windows_IsInAdmin() && !Configs::dataManager->settingsRepo->disable_run_admin
-        && Sys::CoreElevation::CurrentStatus() != Sys::CoreElevation::Status::Granted;
+    return false;
 }
 
 static QString autoRunTaskXml(bool elevated, const QString &exePath = QCoreApplication::applicationFilePath()) {

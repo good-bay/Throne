@@ -169,6 +169,9 @@ namespace Subscription {
         void afterCountryTest(int gid, bool interactive);
         // The post-update URL test, when the group asks for one.
         void startUrlTest(int gid, const QList<int> &profileIDs, bool interactive);
+        // After an import or update, the exit IP of each profile is tested automatically so the
+        // Exit IP column fills without a manual check; failures leave it empty. done runs after.
+        void startExitIpTest(const QList<int> &profileIDs, bool interactive, const Finish &done = nullptr);
         // emptyReason replaces the generic "nothing found" when no profile is imported; quiet never shows a report box.
         // fileNames: each document's file name, see ParseDocument.
         UpdateOutcome importDocuments(int gid, QList<QByteArray> documents, const QString &emptyReason = {}, bool quiet = false,

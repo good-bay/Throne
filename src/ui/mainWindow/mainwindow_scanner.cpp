@@ -3,10 +3,13 @@
 #include <QMessageBox>
 
 #include "include/database/DatabaseManager.h"
+#include "include/database/GroupsRepo.h"
 #include "include/database/IpScansRepo.h"
 #include "include/database/ProfilesRepo.h"
 #include "include/engine/EditLocks.h"
+#include "include/engine/EngineEvents.h"
 #include "include/engine/services/ProfileService.h"
+#include "include/global/Utils.hpp"
 #include "include/scanner/ScanManager.h"
 #include "include/scanner/ScanProfiles.h"
 #include "include/ui/scanner/dialog_ip_lists.h"
@@ -77,10 +80,14 @@ void MainWindow::on_menu_find_warp_endpoint_triggered() {
         mainWindowScannerNotice(this, title, error);
         return;
     }
-    auto *finder = new DialogWarpFinder(base, DialogWarpFinder::OverrideOrigin(profile), this);
+    auto *finder = new DialogWarpFinder(base, DialogWarpFinder::OverrideOrigin(profile), this, true);
     connect(finder, &DialogWarpFinder::endpointChosen, this, [this, id = profile->id](const Configs::IpListEntry &entry, bool junk, bool http2) {
         applyFoundWarpEndpoint(id, entry, junk, http2);
     });
+    connect(finder, &DialogWarpFinder::endpointsChosen, this,
+            [this, id = profile->id](const QList<Configs::IpListEntry> &entries, bool junk, bool http2) {
+                generateWarpProfiles(id, entries, junk, http2);
+            });
     finder->show();
 }
 
@@ -103,4 +110,48 @@ void MainWindow::applyFoundWarpEndpoint(int profileId, const Configs::IpListEntr
     }
     profile->ClearTestResults();
     if (Engine::ProfileService::Save({profile})) mainWindowScannerNotice(this, title, tr("The profile was deleted meanwhile."));
+}
+
+void MainWindow::generateWarpProfiles(int profileId, const QList<Configs::IpListEntry> &entries, bool junk, bool http2) {
+    const auto title = tr("Find WARP endpoint");
+    const auto source = Configs::dataManager->profilesRepo->GetProfile(profileId);
+    if (source == nullptr || source->outbound == nullptr) {
+        mainWindowScannerNotice(this, title, tr("The profile was deleted meanwhile."));
+        return;
+    }
+    if (Engine::IsBeingEdited(Engine::EditTarget::Profile, profileId)) {
+        mainWindowScannerNotice(this, title, tr("\"%1\" is open in an editor; close it and try again.").arg(source->outbound->name));
+        return;
+    }
+    QList<std::shared_ptr<Configs::Profile>> clones;
+    for (const auto &entry : entries) {
+        auto clone = Configs::ProfilesRepo::NewProfile(source->type);
+        if (clone->outbound == nullptr || clone->outbound->invalid ||
+            !clone->outbound->ParseFromJson(source->outbound->ExportToJson())) {
+            continue;
+        }
+        clone->gid = source->gid;
+        clone->endpoint = source->endpoint;
+        if (!Scanner::ApplyWarpEndpoint(*clone, entry, junk, http2)) continue;
+        const QString host = entry.cidr.section(QLatin1Char('/'), 0, 0);
+        clone->name = QStringLiteral("%1 %2").arg(source->name, entry.port > 0 ? QStringLiteral("%1:%2").arg(host).arg(entry.port) : host);
+        clone->outbound->name = clone->name;
+        clone->ClearTestResults();
+        if (entry.latencyMs > 0) clone->SetLatency(entry.latencyMs);
+        clones << clone;
+    }
+    if (clones.isEmpty()) {
+        mainWindowScannerNotice(this, title, tr("No profile could be generated."));
+        return;
+    }
+    if (!Configs::dataManager->profilesRepo->AddProfileBatch(clones, source->gid)) {
+        mainWindowScannerNotice(this, title, tr("The profiles could not be saved."));
+        return;
+    }
+    QList<int> ids;
+    for (const auto &clone : clones) ids << clone->id;
+    Engine::EngineEvents::ProfilesChanged(ids);
+    Configs::RepositionLater(clones, Configs::SortInput::Membership);
+    refresh_proxy_list({}, true);
+    MW_show_log(tr("Generated %n WARP profile(s)", nullptr, static_cast<int>(clones.size())));
 }

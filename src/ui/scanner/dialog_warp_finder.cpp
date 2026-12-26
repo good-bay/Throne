@@ -34,6 +34,7 @@ namespace {
     constexpr int kWarpFinderKeyRole = Qt::UserRole;
 
     enum WarpFinderColumn {
+        kWarpFinderCheckColumn,
         kWarpFinderEndpointColumn,
         kWarpFinderNodeColumn,
         kWarpFinderLatencyColumn,
@@ -66,8 +67,8 @@ namespace {
     }
 }
 
-DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, const QString &overrideOrigin_, QWidget *parent)
-    : QDialog(parent), base(std::move(base_)), overrideOrigin(overrideOrigin_) {
+DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, const QString &overrideOrigin_, QWidget *parent, bool canGenerate_)
+    : QDialog(parent), base(std::move(base_)), overrideOrigin(overrideOrigin_), canGenerate(canGenerate_) {
     setWindowTitle(tr("Find WARP endpoint"));
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowModality(Qt::WindowModal);
@@ -115,7 +116,7 @@ DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, cons
 
     resultsView = new QTreeWidget(this);
     resultsView->setColumnCount(kWarpFinderColumnCount);
-    resultsView->setHeaderLabels({tr("Endpoint"), tr("Node"), IpEntriesModel::tr("Latency"), IpEntriesModel::tr("Loss")});
+    resultsView->setHeaderLabels({QString(), tr("Endpoint"), tr("Node"), IpEntriesModel::tr("Latency"), IpEntriesModel::tr("Loss")});
     resultsView->setRootIsDecorated(false);
     resultsView->setUniformRowHeights(true);
     resultsView->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -125,6 +126,7 @@ DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, cons
     resultsView->setAllColumnsShowFocus(true);
     auto *header = resultsView->header();
     header->setStretchLastSection(false);
+    header->setSectionResizeMode(kWarpFinderCheckColumn, QHeaderView::ResizeToContents);
     header->setSectionResizeMode(kWarpFinderEndpointColumn, QHeaderView::Stretch);
     for (const int column : {kWarpFinderNodeColumn, kWarpFinderLatencyColumn, kWarpFinderLossColumn}) {
         header->setSectionResizeMode(column, QHeaderView::ResizeToContents);
@@ -147,6 +149,32 @@ DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, cons
     useButton->setDefault(true);
     useButton->setEnabled(false);
     buttonRow->addWidget(runButton);
+    if (canGenerate) {
+        selectAllButton = new QPushButton(tr("Select all"), this);
+        selectAllButton->setAutoDefault(false);
+        selectNoneButton = new QPushButton(tr("Select none"), this);
+        selectNoneButton->setAutoDefault(false);
+        generateButton = new QPushButton(tr("Generate selected profiles"), this);
+        generateButton->setAutoDefault(false);
+        generateButton->setEnabled(false);
+        buttonRow->addWidget(selectAllButton);
+        buttonRow->addWidget(selectNoneButton);
+        buttonRow->addWidget(generateButton);
+        connect(selectAllButton, &QPushButton::clicked, this, [this] {
+            for (const auto &hit : shownHits) checkedKeys.insert(warpFinderKey(hit.entry));
+            // showHits early-outs on identical hits; force the check states by rebuilding.
+            shownHits.clear();
+            refresh();
+            updateGenerateButton();
+        });
+        connect(selectNoneButton, &QPushButton::clicked, this, [this] {
+            checkedKeys.clear();
+            shownHits.clear();
+            refresh();
+            updateGenerateButton();
+        });
+        connect(generateButton, &QPushButton::clicked, this, [this] { generateChecked(); });
+    }
     buttonRow->addWidget(buttons, 1);
     layout->addLayout(buttonRow);
 
@@ -160,6 +188,13 @@ DialogWarpFinder::DialogWarpFinder(std::shared_ptr<Configs::Profile> base_, cons
     connect(useButton, &QPushButton::clicked, this, [this] { useSelected(); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(resultsView, &QTreeWidget::itemDoubleClicked, this, [this] { useSelected(); });
+    connect(resultsView, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *item, int column) {
+        if (populating || column != kWarpFinderCheckColumn) return;
+        const QString key = item->data(kWarpFinderEndpointColumn, kWarpFinderKeyRole).toString();
+        if (item->checkState(kWarpFinderCheckColumn) == Qt::Checked) checkedKeys.insert(key);
+        else checkedKeys.remove(key);
+        updateGenerateButton();
+    });
     connect(resultsView, &QTreeWidget::itemSelectionChanged, this, [this] {
         const bool any = !resultsView->selectedItems().isEmpty();
         if (!populating) selectionByUser = any;
@@ -206,6 +241,8 @@ void DialogWarpFinder::start() {
     forgetRun();
     startError.clear();
     selectionByUser = false;
+    checkedKeys.clear();
+    updateGenerateButton();
     showHits({});
     clock.start();
     QString error;
@@ -331,6 +368,10 @@ void DialogWarpFinder::showHits(const QList<Scanner::WarpHit> &hits) {
         }
         const QString key = warpFinderKey(entry);
         item->setData(kWarpFinderEndpointColumn, kWarpFinderKeyRole, key);
+        if (canGenerate) {
+            item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+            item->setCheckState(kWarpFinderCheckColumn, checkedKeys.contains(key) ? Qt::Checked : Qt::Unchecked);
+        }
         if (select == nullptr && !keep.isEmpty() && key == keep) select = item;
     }
     shownHits = ordered;
@@ -343,6 +384,7 @@ void DialogWarpFinder::showHits(const QList<Scanner::WarpHit> &hits) {
     }
     if (select != nullptr) resultsView->setCurrentItem(select);
     useButton->setEnabled(!resultsView->selectedItems().isEmpty());
+    updateGenerateButton();
 }
 
 void DialogWarpFinder::filterChanged() {
@@ -360,6 +402,28 @@ void DialogWarpFinder::runClicked() {
         return;
     }
     start();
+}
+
+void DialogWarpFinder::updateGenerateButton() {
+    if (generateButton == nullptr) return;
+    int count = 0;
+    for (const auto &hit : shownHits) {
+        if (checkedKeys.contains(warpFinderKey(hit.entry))) ++count;
+    }
+    generateButton->setEnabled(count > 0);
+    generateButton->setText(count > 0 ? tr("Generate selected profiles (%1)").arg(count) : tr("Generate selected profiles"));
+}
+
+void DialogWarpFinder::generateChecked() {
+    QList<Configs::IpListEntry> entries;
+    for (const auto &hit : shownHits) {
+        if (checkedKeys.contains(warpFinderKey(hit.entry))) entries << hit.entry;
+    }
+    if (entries.isEmpty()) return;
+    const auto live = runId < 0 ? Scanner::ScanManager::instance()->LiveState(runId) : Scanner::ScanLiveState{};
+    forgetRun();
+    emit endpointsChosen(entries, live.warpJunk, live.warpHttp2);
+    accept();
 }
 
 void DialogWarpFinder::useSelected() {

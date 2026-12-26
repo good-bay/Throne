@@ -63,6 +63,8 @@ namespace Scanner {
         // One /24, a smaller IPv4 range, or an IPv6 prefix sampled at random.
         struct Pool {
             bool v6 = false;
+            // One of the 8.x WireGuard ranges: scanned to exhaustion before any other IPv4 range.
+            bool priority8 = false;
             quint32 v4First = 0;
             quint32 v4Count = 0;
             Q_IPV6ADDR v6Net{};

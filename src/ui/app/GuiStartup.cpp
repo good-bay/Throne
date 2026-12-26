@@ -1,7 +1,6 @@
 #include "include/ui/app/GuiStartup.h"
 
 #include <QApplication>
-#include <QDeadlineTimer>
 #include <QDir>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -18,10 +17,8 @@
 #include "include/sys/HostPresence.hpp"
 
 #ifdef Q_OS_WIN
-#include <3rdparty/WinCommander.hpp>
 #include "include/sys/CoreElevation.hpp"
 #include "include/sys/windows/eventHandler.h"
-#include "include/sys/windows/guihelper.h"
 #include "include/sys/windows/WinVersion.h"
 #endif
 #ifdef Q_OS_MACOS
@@ -133,21 +130,6 @@ namespace {
         }
     }
 
-#ifdef Q_OS_WIN
-    // Flags carry over; the deeplink and files go last as absolute paths, since the working directory has moved since launch.
-    QStringList ElevatedRelaunchArguments(const QStringList &arguments, const QString &deeplink, const QStringList &files) {
-        QStringList out;
-        for (qsizetype i = 1; i < arguments.size(); i++) {
-            const auto &arg = arguments.at(i);
-            if (!arg.startsWith('-')) continue;
-            out << arg;
-            if (arg == "-appdata" && i + 1 < arguments.size() && !arguments.at(i + 1).startsWith('-')) out << arguments.at(++i);
-        }
-        out << QString("-wait_pid=%1").arg(QCoreApplication::applicationPid());
-        if (!deeplink.isEmpty()) out << deeplink;
-        return out + files;
-    }
-#endif
 } // namespace
 
 namespace GuiStartup {
@@ -197,42 +179,16 @@ namespace GuiStartup {
     }
 
 #ifdef Q_OS_WIN
-    bool RelaunchElevatedIfNeeded(Engine::InstanceServer &server, const QStringList &arguments, const QString &launchDeeplink,
-                                  const QStringList &launchFiles) {
-        const auto &settings = Configs::dataManager->settingsRepo;
+    bool RelaunchElevatedIfNeeded(Engine::InstanceServer &, const QStringList &, const QString &,
+                                  const QStringList &) {
         // Cached here on the main thread for the callers on other threads.
-        const auto elevationStatus = Sys::CoreElevation::CurrentStatus();
-        if (settings->windows_set_admin && !Windows_IsInAdmin() && !settings->disable_run_admin)
-        {
-            settings->windows_set_admin = false; // so that if permission denied, we will run as user on the next run
-            settings->Save();
-            // The grant's one UAC prompt replaces the elevated relaunch; declined, Throne carries on unelevated. With a grant
-            // already in place, the elevated session was chosen over it (it did not take effect), so the relaunch stays.
-            if (Sys::CoreElevation::CanGrant() && elevationStatus != Sys::CoreElevation::Status::Granted) {
-                const int code = Sys::CoreElevation::Grant();
-                const QString outcome = "core elevation grant: " + Sys::CoreElevation::ResultText(code);
-                if (code == Sys::CoreElevation::HelperOk || code == -1) LOG_INFO(outcome);
-                else LOG_WARN(outcome);
-                return false;
-            }
-            // Hand-offs already accepted are read into the pending buffers first; closing the server would drop them.
-            const QDeadlineTimer pump(200);
-            while (!pump.hasExpired()) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-            // Not listening during the UAC prompt, so a new launch waits for the elevated child; a declined prompt carries on as user.
-            server.close();
-            const QString pendingDeeplink = Deeplink_TakePending();
-            const QStringList pendingFiles = LaunchFiles_TakePending();
-            if (!launchDeeplink.isEmpty() && !pendingDeeplink.isEmpty()) LOG_WARN("dropped the handed-off deeplink: " + pendingDeeplink);
-            const auto elevatedArguments = ElevatedRelaunchArguments(arguments, launchDeeplink.isEmpty() ? pendingDeeplink : launchDeeplink,
-                                                                     launchFiles + pendingFiles);
-            if (WinCommander::runProcessElevated(QApplication::applicationFilePath(), elevatedArguments, "", 1, false) == 0) return true;
-            if (!server.listen()) LOG_WARN("could not restart the instance server: " + server.errorString());
-            Deeplink_Submit(pendingDeeplink);
-            LaunchFiles_Submit(pendingFiles);
-        }
-        // An elevated session is remembered, so the next start elevates again (or grants the core in its place).
-        if (const bool elevated = Windows_IsInAdmin(); settings->windows_set_admin != elevated) {
-            settings->windows_set_admin = elevated;
+        (void) Sys::CoreElevation::CurrentStatus();
+        // No admin stickiness: an elevated session is not remembered, so the next start runs as a
+        // standard user. Elevation is requested only when a feature needs it (Tun mode, kill switch).
+        // Clear the legacy flag older builds persisted so it cannot revive the old behaviour.
+        const auto &settings = Configs::dataManager->settingsRepo;
+        if (settings->windows_set_admin) {
+            settings->windows_set_admin = false;
             settings->Save();
         }
         return false;

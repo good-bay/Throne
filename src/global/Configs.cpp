@@ -56,6 +56,7 @@ namespace Configs {
             dataManager->markersRepo->Mark(Markers::DefaultResolverLists);
             dataManager->markersRepo->Mark(Markers::WarpMasqueRanges);
             dataManager->markersRepo->Mark(Markers::ListSeedsNov2026);
+            dataManager->markersRepo->Mark(Markers::WarpWireGuard8Ranges);
         } else {
             if (!dataManager->markersRepo->IsMarked(Markers::DefaultResolverLists)) {
                 Scanner::DefaultIpLists::Ensure(Scanner::DefaultIpLists::kIranResolversName);
@@ -66,6 +67,8 @@ namespace Configs {
                 dataManager->markersRepo->Mark(Markers::WarpMasqueRanges);
             if (!dataManager->markersRepo->IsMarked(Markers::ListSeedsNov2026) && Scanner::DefaultIpLists::MigrateListSeedsNov2026())
                 dataManager->markersRepo->Mark(Markers::ListSeedsNov2026);
+            if (!dataManager->markersRepo->IsMarked(Markers::WarpWireGuard8Ranges) && Scanner::DefaultIpLists::MigrateWarpWireGuard8Ranges())
+                dataManager->markersRepo->Mark(Markers::WarpWireGuard8Ranges);
         }
     }
 

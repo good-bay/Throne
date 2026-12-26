@@ -1227,6 +1227,7 @@ namespace Subscription {
             outcome.addedIds = sink.storedIds();
         }
         outcome.report = std::move(report);
+        if (!outcome.addedIds.isEmpty()) startExitIpTest(outcome.addedIds, !quiet);
         return outcome;
     }
 
@@ -1608,7 +1609,30 @@ namespace Subscription {
             countryTest(untested, interactive, [=, this] { enqueue({-1, false, [=, this] { afterCountryTest(gid, interactive); }, nullptr}); });
             return;
         }
-        if (options.url_test) startUrlTest(gid, members(), interactive);
+        const auto memberIds = members();
+        if (options.url_test) {
+            startExitIpTest(memberIds, interactive, [=, this] { enqueue({-1, false, [=, this] { startUrlTest(gid, memberIds, interactive); }, nullptr}); });
+        } else {
+            startExitIpTest(memberIds, interactive);
+        }
+    }
+
+    void GroupUpdater::startExitIpTest(const QList<int> &profileIDs, bool interactive, const Finish &done) {
+        if (profileIDs.isEmpty()) {
+            if (done) done();
+            return;
+        }
+        UrlTester tester;
+        {
+            QMutexLocker locker(&mutex);
+            tester = countryTester;
+        }
+        if (tester == nullptr) {
+            if (done) done();
+            return;
+        }
+        MW_show_log(QObject::tr("Testing the exit IP of %1 imported profile(s).").arg(profileIDs.size()));
+        tester(profileIDs, interactive, done);
     }
 
     void GroupUpdater::startUrlTest(int gid, const QList<int> &profileIDs, bool interactive) {
@@ -1639,7 +1663,12 @@ namespace Subscription {
             Engine::EngineEvents::SubscriptionGroupChanged(gid, countries.deleted);
             Engine::EngineEvents::SubscriptionFinished(-1, true);
         }
-        if (options.url_test) startUrlTest(gid, withoutSelectors(group->Profiles()), interactive);
+        const auto memberIds = withoutSelectors(group->Profiles());
+        if (options.url_test) {
+            startExitIpTest(memberIds, interactive, [=, this] { enqueue({-1, false, [=, this] { startUrlTest(gid, memberIds, interactive); }, nullptr}); });
+        } else {
+            startExitIpTest(memberIds, interactive);
+        }
     }
 
     void GroupUpdater::afterUrlTest(int gid, qint64 testedSince) {

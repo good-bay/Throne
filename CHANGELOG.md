@@ -1,3 +1,8 @@
+#### 1.4.7-warpfull2
+
+* WARP/MASQUE endpoint search: retest the saved endpoints first, otherwise scan all ranges and save the 300 lowest-latency endpoints
+* Scan IPv4 first; IPv6 ranges are only scanned when IPv4 finds no usable endpoint
+
 #### 1.4.7
 
 * Add IKEv2 profiles

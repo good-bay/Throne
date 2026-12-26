@@ -44,6 +44,12 @@ namespace Sys::ServiceManager {
 
     QProcessEnvironment ChildEnvironment(QProcessEnvironment env) {
         for (const char *name : kServiceManagerManagerVars) env.remove(QString::fromLatin1(name));
+#ifdef Q_OS_WIN
+        // Go would use these instead of the Windows certificate store and break every TLS
+        // verification (DoH included) when another program left them set (#2290).
+        env.remove(QStringLiteral("SSL_CERT_FILE"));
+        env.remove(QStringLiteral("SSL_CERT_DIR"));
+#endif
         for (const auto &name : env.keys()) {
             if (name.startsWith(QLatin1String("THRONE_"), kServiceManagerEnvCase) && !serviceManagerCoreVar(name)) env.remove(name);
         }

@@ -354,6 +354,14 @@ void MainWindow::refresh_status(const QString &traffic_update) {
     syncConnectionSourceColumn();
     ui->checkBox_VPN->setChecked(settings->spmode_vpn);
     ui->checkBox_SystemProxy->setChecked(settings->spmode_system_proxy);
+    // A checked Tun/System-proxy box sits on a light green background; unchecked restores the original.
+    for (auto *box : {ui->checkBox_VPN, ui->checkBox_SystemProxy}) {
+        box->setAutoFillBackground(box->isChecked());
+        QPalette palette = box->palette();
+        const bool dark = palette.color(QPalette::Window).lightness() < 128;
+        palette.setColor(QPalette::Window, QColor(dark ? QStringLiteral("#1E5631") : QStringLiteral("#BFE8C9")));
+        box->setPalette(palette);
+    }
     if (select_mode) {
         stopStatusSpinner();
         ui->label_running->setText(tr("Select") + " *");
@@ -768,6 +776,8 @@ void MainWindow::refresh_proxy_list_impl_refresh_data(const QList<int>& ids, boo
 }
 
 void MainWindow::url_test_current() {
+    const auto running = runningSnapshot();
+    const int runningId = running != nullptr ? running->id : -1;
     last_test_time = QDateTime::currentSecsSinceEpoch();
     ui->label_running->setText(tr("Testing"));
     {
@@ -810,6 +820,14 @@ void MainWindow::url_test_current() {
                 ui->label_running->setText(tr("Test Result") + ": " + (vpnText.isEmpty() ? failed : vpnText));
             } else if (latency > 0) {
                 ui->label_running->setText(tr("Test Result") + ": " + QString("%1 ms").arg(latency));
+                // Write the measured latency back to the running profile's row.
+                if (runningId >= 0) {
+                    if (const auto profile = Configs::dataManager->profilesRepo->GetProfile(runningId); profile != nullptr) {
+                        profile->SetLatency(latency);
+                        Configs::dataManager->profilesRepo->SaveColumns({profile}, Configs::ProfileColumn::Latency);
+                        refresh_proxy_list({runningId});
+                    }
+                }
             }
         });
     });

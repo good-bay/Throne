@@ -22,7 +22,7 @@ namespace GuiStartup {
     void SetupIconTheme();
 
 #ifdef Q_OS_WIN
-    // True when an elevated copy was started and this process must return 0.
+    // Always false: no admin stickiness, startup never relaunches elevated. Kept for the call site.
     bool RelaunchElevatedIfNeeded(Engine::InstanceServer &server, const QStringList &arguments, const QString &launchDeeplink,
                                   const QStringList &launchFiles);
 #endif

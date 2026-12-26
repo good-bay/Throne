@@ -146,7 +146,13 @@ func runBatch[T any](ctx context.Context, i Box, outboundTags []string, maxConcu
 		}
 
 		time.Sleep(2 * time.Millisecond) // don't spawn goroutines too quickly
-		limiter <- struct{}{}
+		select {
+		case <-ctx.Done():
+			store(tag, probe.fail(tag, ErrTestAborted))
+			wg.Done()
+			continue
+		case limiter <- struct{}{}:
+		}
 		go func(t string) {
 			defer wg.Done()
 			defer func() { <-limiter }()
@@ -255,8 +261,13 @@ func outboundHTTPClient(ctx context.Context, i Box, tag string, outbound adapter
 
 func outboundDial(ctx context.Context, i Box, tag string, outbound adapter.Outbound) (func(ctx context.Context, network, addr string) (net.Conn, error), context.CancelFunc) {
 	dialCtx, cancelDials := context.WithCancel(ctx)
-	dial := func(_ context.Context, network, addr string) (net.Conn, error) {
-		return outbound.DialContext(dialCtx, "tcp", metadata.ParseSocksaddr(addr))
+	dial := func(reqCtx context.Context, network, addr string) (net.Conn, error) {
+		// Honour both the batch context and the per-request timeout (#2297).
+		ctx, cancel := context.WithCancel(dialCtx)
+		stop := context.AfterFunc(reqCtx, cancel)
+		defer stop()
+		defer cancel()
+		return outbound.DialContext(ctx, "tcp", metadata.ParseSocksaddr(addr))
 	}
 	if endpoints := service.FromContext[adapter.EndpointManager](i.Context()); endpoints != nil && ctx.Value(liveInstanceKey{}) == nil {
 		if _, isEndpoint := endpoints.Get(tag); isEndpoint {
@@ -304,27 +315,44 @@ type tunnelHandshake struct {
 	wait     func(ctx context.Context) error
 }
 
-// VPN endpoints and MASQUE IP refuse dials until their handshake completes; other tunnels hold them instead.
+// OpenVPN, OpenConnect, IKEv2 and MASQUE IP refuse dials until their handshake completes; other tunnels hold them instead.
 func handshakeOf(endpoint adapter.Endpoint) *tunnelHandshake {
 	switch typed := endpoint.(type) {
 	case *masque.ClientEndpoint:
 		return &tunnelHandshake{wait: typed.WaitReady}
-	case adapter.VPNEndpoint:
+	case adapter.OpenVPNEndpoint:
 		return &tunnelHandshake{
 			updated: typed.StatusUpdated,
 			snapshot: func() (string, string) {
-				status := typed.VPNStatus()
-				// IKEv2 and SSTP keep retrying through failed attempts; the last one explains a timeout.
+				status := typed.OpenVPNStatus()
+				return status.State, status.Error
+			},
+		}
+	case adapter.OpenConnectEndpoint:
+		return &tunnelHandshake{
+			updated: typed.StatusUpdated,
+			snapshot: func() (string, string) {
+				status := typed.OpenConnectStatus()
+				return status.State, status.Error
+			},
+		}
+	case adapter.IKEv2Endpoint:
+		return &tunnelHandshake{
+			updated: typed.StatusUpdated,
+			snapshot: func() (string, string) {
+				status := typed.IKEv2Status()
+				// IKEv2 keeps retrying through failed attempts; the last one explains a timeout.
 				if status.Error == "" {
-					return status.State(), status.LastError
+					return status.State, status.LastError
 				}
-				return status.State(), status.Error
+				return status.State, status.Error
 			},
 		}
 	}
 	return nil
 }
 
+// All three protocols spell their states the same way.
 func (h *tunnelHandshake) await(ctx context.Context) error {
 	if h.wait != nil {
 		if err := h.wait(ctx); err != nil {
@@ -337,11 +365,11 @@ func (h *tunnelHandshake) await(ctx context.Context) error {
 		updated := h.updated()
 		state, failure := h.snapshot()
 		switch state {
-		case adapter.VPNStateConnected:
+		case adapter.OpenVPNStateConnected:
 			return nil
-		case adapter.VPNStateError:
+		case adapter.OpenVPNStateError:
 			return errors.New(failure)
-		case adapter.VPNStateAuthPending:
+		case adapter.OpenVPNStateAuthPending:
 			return errors.New("waiting for authentication")
 		}
 		select {
