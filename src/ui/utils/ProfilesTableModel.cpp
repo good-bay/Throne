@@ -4,7 +4,6 @@
 #include "include/configs/common/Outbound.h"
 #include "include/ui/setting/ThemeManager.hpp"
 #include "include/ui/utils/LatencyGrade.h"
-#include "include/ui/utils/MotionPrefs.h"
 #include "include/ui/utils/ServiceCheckHtml.h"
 #include <QApplication>
 #include <QJsonArray>

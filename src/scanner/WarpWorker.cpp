@@ -1140,29 +1140,25 @@ namespace Scanner {
                                              [](const Pool *pool) { return pool->priority8; });
         if (hasPriority) {
             eligible.removeIf([](const Pool *pool) { return !pool->priority8; });
+            QList<Target> picks;
+            for (int i = 0; i < kWarpWorkerPerPrefix; ++i) {
+                auto address = nextAddress(pool);
+                if (address.isEmpty()) break;
+                picks << Target{address, pool.port};
+            }
+            if (!picks.isEmpty()) perPool << picks;
         }
-        QStringList addresses;
-        if (anchors) {
-            for (auto *pool : eligible) {
-                if (addresses.size() >= count) break;
-                if (pool->v6) continue;
-                const auto anchor = QHostAddress(pool->v4First).toString();
-                if (pool->used.contains(anchor)) continue;
-                pool->used.insert(anchor);
-                addresses << anchor;
+        // Interleaved across ranges; portless ones rotate through the ports found.
+        QList<Target> targets;
+        for (int i = 0; i < kWarpWorkerPerPrefix; ++i) {
+            for (const auto &picks : perPool) {
+                if (i >= picks.size()) continue;
+                auto target = picks[i];
+                if (target.port <= 0) target.port = ports_[portCursor_++ % ports_.size()];
+                targets << target;
             }
         }
-        qsizetype idle = 0;
-        for (qsizetype i = 0; addresses.size() < count && idle < eligible.size(); ++i) {
-            const auto address = nextAddress(*eligible[i % eligible.size()]);
-            if (address.isEmpty()) {
-                ++idle;
-                continue;
-            }
-            idle = 0;
-            addresses << address;
-        }
-        return addresses;
+        return targets;
     }
 
     QList<WarpWorker::Target> WarpWorker::roundTargets() {

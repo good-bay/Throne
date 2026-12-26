@@ -293,12 +293,12 @@ private:
     class ConnectionsTreeModel *connectionsModel = nullptr;
     class ConnectionsTreeFilterProxyModel *connectionsFilterModel = nullptr;
     class ConnectionsFilterHeader *connectionFilterHeader = nullptr;
+    class ConnectionCloseDelegate *connectionCloseDelegate = nullptr;
     QHash<QString, bool> m_processExpanded; // per-process choices; the rest follow m_processesExpandedByDefault
     bool m_processesExpandedByDefault = false;
     QTimer *connectionFilterDebounce = nullptr;
     QToolButton *connectionExpandButton = nullptr;
     QToolButton *connectionCloseAllButton = nullptr;
-    QToolButton *groupListButton = nullptr;
     QToolButton *profileFilterButton = nullptr;
     QIcon connectionCloseIcon;
     QIcon connectionExpandIcon;
@@ -464,9 +464,10 @@ private:
     // Runs after the user confirmed; title heads the warning when Engine::GroupService refuses.
     void delete_group(int gid, const QString &title);
 
-    void show_group_list();
+    // Anchored to a strip scroll arrow, or under the strip when anchor is null.
+    void show_group_list(QWidget *anchor = nullptr);
 
-    void refresh_group_list_button();
+    void setup_group_tab_scrolling();
 
     void dialog_message_impl(MwMessage cmd, const QStringList &args);
 
@@ -619,6 +620,8 @@ private:
     RuleToggle toggleRuleInCurrentRoute(const QString &rawRule, const Configs::SimpleTarget &target);
 
     void setupConnectionFilter();
+
+    void showConnectionOptions(const QToolButton *button);
 
     void restoreConnectionSort();
 

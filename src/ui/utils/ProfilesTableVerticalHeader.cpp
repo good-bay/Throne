@@ -102,19 +102,17 @@ void ProfilesTableVerticalHeader::paintSection(QPainter *painter, const QRect &r
     painter->restore();
 }
 
-// paintSection plus the motion layers: the fading ✓ or the drawn check, the rail, the connecting spinner.
+// paintSection plus the motion layers: the fading ✓ and the connecting spinner.
 void ProfilesTableVerticalHeader::paintMovingSection(QPainter *painter, const QRect &rect, int logicalIndex) const {
     const int sourceRow = m_proxy ? m_proxy->toSourceRow(logicalIndex) : logicalIndex;
     const ThemeTokens &tokens = themeManager()->tokens;
     const int id = m_model ? m_model->profileIdAt(sourceRow) : -1;
-    const bool refined = m_motion->refined();
     const qreal look = id >= 0 ? m_motion->runningLook(id, m_model->isStartedRow(sourceRow)) : 0;
-    // Classic on a stylesheet theme fills the running row's cell; the fill fades with the look.
-    const qreal mark = !refined && tokens.runningMark.isValid() ? look : 0;
+    // A stylesheet theme fills the running row's cell; the fill fades with the look.
+    const qreal mark = tokens.runningMark.isValid() ? look : 0;
     const QColor ink = ProfilesTableMotion::mixed(palette().color(foregroundRole()), tokens.onRunningMark, mark);
     painter->save();
     painter->fillRect(rect, ProfilesTableMotion::mixed(palette().color(QPalette::Button), tokens.runningMark, mark));
-    if (refined) m_motion->paintRail(painter, rect);
     const int pinWidth = m_pinnedVisible ? fontMetrics().height() + 6 : 0;
     if (m_pinnedVisible && m_model && m_model->isPinnedRow(sourceRow)) {
         const int side = fontMetrics().height();

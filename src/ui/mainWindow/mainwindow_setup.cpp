@@ -71,7 +71,6 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
-#include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -332,27 +331,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     connect(static_cast<ProfilesTableFilterHeader*>(ui->profilesTableView->horizontalHeader()), &ProfilesTableFilterHeader::closeRequested,
             btnFilter, [btnFilter] { btnFilter->setChecked(false); });
     profileFilterButton = btnFilter;
-    groupListButton = new QToolButton(this);
-    groupListButton->setIcon(ThemedIcon(QStringLiteral("folders")));
-    groupListButton->setContextMenuPolicy(Qt::PreventContextMenu);
-    groupListButton->hide();
-    const auto syncGroupListTip = [this] {
-        const QString keys = ui->actionGo_to_Group->shortcut().toString(QKeySequence::NativeText);
-        groupListButton->setToolTip(keys.isEmpty() ? tr("All groups") : QString("%1 (%2)").arg(tr("All groups"), keys));
-    };
-    syncGroupListTip();
-    connect(ui->actionGo_to_Group, &QAction::changed, this, syncGroupListTip);
     connect(ui->actionGo_to_Group, &QAction::triggered, this, [this] { show_group_list(); });
-    connect(groupListButton, &QToolButton::clicked, this, [this] { show_group_list(); });
-    auto *groupsCorner = new QWidget(this);
-    groupsCorner->setContextMenuPolicy(Qt::PreventContextMenu);
-    auto *groupsCornerLayout = new QHBoxLayout(groupsCorner);
-    groupsCornerLayout->setContentsMargins(0, 0, 0, 0);
-    groupsCornerLayout->setSpacing(2);
-    groupsCornerLayout->addWidget(groupListButton);
-    groupsCornerLayout->addWidget(btnFilter);
-    ui->tabWidget->setCornerWidget(groupsCorner, Qt::TopRightCorner);
+    ui->tabWidget->setCornerWidget(btnFilter, Qt::TopRightCorner);
     ui->tabWidget->tabBar()->installEventFilter(this);
+    setup_group_tab_scrolling();
     RegisterHotkey(false);
     auto last_size = Configs::dataManager->settingsRepo->mw_size.split("x");
     if (last_size.length() == 2) {
@@ -433,12 +415,29 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     }
 
     setupConnectionList();
+    int statsTabSlot = 0;
+    for (const auto &name : Configs::dataManager->settingsRepo->stats_tab_order) {
+        for (int from = statsTabSlot; from < ui->stats_widget->count(); ++from) {
+            if (ui->stats_widget->widget(from)->objectName() != name) continue;
+            ui->stats_widget->tabBar()->moveTab(from, statsTabSlot++);
+            break;
+        }
+    }
     ui->stats_widget->tabBar()->setCurrentIndex(Configs::dataManager->settingsRepo->stats_tab);
     connect(ui->stats_widget->tabBar(), &QTabBar::currentChanged, this, [=,this](int index)
     {
         Configs::dataManager->settingsRepo->stats_tab = ui->stats_widget->tabBar()->currentIndex();
         Configs::dataManager->settingsRepo->Save();
         syncConnectionViewState();
+    });
+    connect(ui->stats_widget->tabBar(), &QTabBar::tabMoved, this, [this] {
+        auto *settings = Configs::dataManager->settingsRepo.get();
+        QStringList order;
+        for (int i = 0; i < ui->stats_widget->count(); ++i) order << ui->stats_widget->widget(i)->objectName();
+        settings->stats_tab_order = order;
+        // Moving the current tab shifts its index without a currentChanged.
+        settings->stats_tab = ui->stats_widget->currentIndex();
+        settings->Save();
     });
     syncConnectionViewState();
 

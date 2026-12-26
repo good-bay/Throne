@@ -41,15 +41,18 @@ namespace Engine {
     void EngineState::persistResumeTarget(int profileId) {
         const quint64 sequence = ++*m_persistSequence;
         runOnUiThread([latest = m_persistSequence, sequence, profileId] {
-            // A later persisting call has run already or is queued behind this one.
-            if (latest->load() != sequence) return;
             auto *settings = Configs::dataManager->settingsRepo.get();
             if (settings->noSave) return;
-            if (profileId >= 0) {
+            // A stop that overtook its start only disarms auto-resume: remember_id and
+            // last_connected_id still name the last profile connected (#2286).
+            const bool current = latest->load() == sequence;
+            const bool connected = profileId >= 0;
+            if (!current && !connected) return;
+            if (connected) {
+                settings->last_connected_id = profileId;
                 settings->remember_id = profileId;
                 settings->resume_armed = true;
-            } else {
-                // Manual stop: keep remember_id as the last used profile, only disarm auto-resume.
+            } else if (current) {
                 settings->resume_armed = false;
             }
             settings->Save();
