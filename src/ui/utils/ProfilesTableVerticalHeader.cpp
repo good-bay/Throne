@@ -133,14 +133,6 @@ void ProfilesTableVerticalHeader::paintMovingSection(QPainter *painter, const QR
     if (m_motion->isConnecting(id)) {
         ProfilesTableMotion::paintSpinner(painter, QPointF(textRect.center().x() + 0.5, rect.center().y() + 0.5), m_motion->spinnerAngle(),
                                           ProfilesTableMotion::kConnectingColor);
-    } else if (refined) {
-        if (look < 1) {
-            painter->setPen(ProfilesTableMotion::withAlpha(ink, ink.alphaF() * (1 - look)));
-            painter->drawText(textRect, Qt::AlignCenter, number);
-        }
-        const qreal side = fontMetrics().height() * 0.62;
-        const QPointF center = QRectF(textRect).center();
-        ProfilesTableMotion::paintCheck(painter, QRectF(center.x() - side / 2, center.y() - side * 0.38, side, side * 0.76), look, QColor(QStringLiteral("#159947")));
     } else {
         if (look < 1) {
             painter->setPen(ProfilesTableMotion::withAlpha(ink, ink.alphaF() * (1 - look)));

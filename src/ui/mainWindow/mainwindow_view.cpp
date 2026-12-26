@@ -823,8 +823,9 @@ void MainWindow::url_test_current() {
                 // Write the measured latency back to the running profile's row.
                 if (runningId >= 0) {
                     if (const auto profile = Configs::dataManager->profilesRepo->GetProfile(runningId); profile != nullptr) {
-                        profile->SetLatency(latency);
-                        Configs::dataManager->profilesRepo->SaveColumns({profile}, Configs::ProfileColumn::Latency);
+                        profile->latency = latency;
+                        profile->latency_at = QDateTime::currentSecsSinceEpoch();
+                        Configs::dataManager->profilesRepo->Save(profile);
                         refresh_proxy_list({runningId});
                     }
                 }

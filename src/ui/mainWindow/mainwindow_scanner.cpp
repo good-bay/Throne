@@ -1,13 +1,14 @@
 #include "include/ui/mainwindow.h"
 
+#include <QDateTime>
 #include <QMessageBox>
 
 #include "include/database/DatabaseManager.h"
 #include "include/database/GroupsRepo.h"
 #include "include/database/IpScansRepo.h"
 #include "include/database/ProfilesRepo.h"
+#include "include/database/entities/Group.h"
 #include "include/engine/EditLocks.h"
-#include "include/engine/EngineEvents.h"
 #include "include/engine/services/ProfileService.h"
 #include "include/global/Utils.hpp"
 #include "include/scanner/ScanManager.h"
@@ -137,7 +138,10 @@ void MainWindow::generateWarpProfiles(int profileId, const QList<Configs::IpList
         clone->name = QStringLiteral("%1 %2").arg(source->name, entry.port > 0 ? QStringLiteral("%1:%2").arg(host).arg(entry.port) : host);
         clone->outbound->name = clone->name;
         clone->ClearTestResults();
-        if (entry.latencyMs > 0) clone->SetLatency(entry.latencyMs);
+        if (entry.latencyMs > 0) {
+            clone->latency = entry.latencyMs;
+            clone->latency_at = QDateTime::currentSecsSinceEpoch();
+        }
         clones << clone;
     }
     if (clones.isEmpty()) {
@@ -150,8 +154,11 @@ void MainWindow::generateWarpProfiles(int profileId, const QList<Configs::IpList
     }
     QList<int> ids;
     for (const auto &clone : clones) ids << clone->id;
-    Engine::EngineEvents::ProfilesChanged(ids);
-    Configs::RepositionLater(clones, Configs::SortInput::Membership);
+    // Keep a sorted group sorted, as the import sink does; the list is redrawn below.
+    if (const auto group = Configs::dataManager->groupsRepo->GetGroup(source->gid);
+        group != nullptr && group->Reposition(ids)) {
+        Configs::dataManager->groupsRepo->Save(group);
+    }
     refresh_proxy_list({}, true);
     MW_show_log(tr("Generated %n WARP profile(s)", nullptr, static_cast<int>(clones.size())));
 }
