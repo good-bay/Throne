@@ -2,6 +2,7 @@
 #include "include/configs/generate_internal.h"
 #include "include/api/RPC.h"
 #include "include/configs/AutoSelectorPlan.h"
+#include "include/configs/outbounds/autoselector.h"
 #include "include/configs/common/Protocols.h"
 #include "include/configs/common/ResolverSource.h"
 #include "include/configs/common/utils.h"
@@ -260,21 +261,65 @@ namespace Configs {
                     const auto *ovpn = ent->OpenVPN();
                     const auto *ocon = ent->OpenConnect();
                     const auto *ike = ent->IKEv2();
-                    const auto *sst = ent->SSTP();
                     const bool gated = !opts.auxiliary &&
                                        ((ovpn != nullptr && ovpn->only_advertised_routes) ||
                                         (ocon != nullptr && ocon->only_advertised_routes) ||
-                                        (ike != nullptr && ike->only_advertised_routes) ||
-                                        (sst != nullptr && sst->only_advertised_routes));
+                                        (ike != nullptr && ike->only_advertised_routes));
                     const QString tunnelDns = ovpn != nullptr ? ovpn->tunnel_dns
                                             : ocon != nullptr ? ocon->tunnel_dns
-                                            : ike != nullptr ? ike->tunnel_dns
-                                            : sst != nullptr ? sst->tunnel_dns : QString();
+                                            : ike != nullptr ? ike->tunnel_dns : QString();
                     if (tunnelDns != kTunnelDnsNone) out.needs.vpnEndpointTags.insert(tag, ent->type);
                     // Only the main profile owns the remote queries; an auxiliary tunnel keeps to the names it claims.
                     if (tunnelDns == kTunnelDnsStrict && (tag == tags::proxy || tag == tags::warpBypass))
                         out.needs.vpnStrictTag = tag;
                     if (gated) out.needs.vpnGateTags << tag;
+                }
+                // WARP exit: MASQUE and WireGuard (plus cached endpoints) race in one auto-selector
+                // group under the warp hop's tag; the core probes them and switches protocol/endpoint
+                // on failure. A single member builds exactly as before.
+                if (ent->id == warpProfileID) {
+                    const auto members = warpRaceProfiles();
+                    if (members.size() > 1) {
+                        QString memberDetour;
+                        if (!nextTag.isEmpty() && opts.link) memberDetour = nextTag;
+                        if (nextTag.isEmpty() && !opts.tailDetour.isEmpty()) memberDetour = opts.tailDetour;
+                        if (opts.warpWrap && idx == 0) memberDetour = tags::warpBypass;
+                        QJsonArray memberTags;
+                        int memberIdx = 0;
+                        for (const auto &member : members) {
+                            auto built = member->outbound->Build();
+                            if (!built.error.isEmpty()) {
+                                out.error += built.error;
+                                return;
+                            }
+                            const auto memberTag = tag + QStringLiteral("-warp-") + member->type +
+                                                   QStringLiteral("-") + QString::number(memberIdx++);
+                            built.object[QStringLiteral("tag")] = memberTag;
+                            if (!memberDetour.isEmpty()) built.object[QStringLiteral("detour")] = memberDetour;
+                            if (member->outbound->HasTLS())
+                                member->outbound->GetTLS()->ApplyEngine(built.object);
+                            if (member->outbound->IsEndpoint()) out.endpoints.append(built.object);
+                            else out.outbounds.append(built.object);
+                            memberTags.append(memberTag);
+                        }
+                        const auto &settings = *dataManager->settingsRepo;
+                        out.outbounds.append(QJsonObject{
+                            {QStringLiteral("type"), QStringLiteral("auto-selector")},
+                            {QStringLiteral("tag"), tag},
+                            {QStringLiteral("outbounds"), memberTags},
+                            {QStringLiteral("url"), settings.test_latency_url},
+                            {QStringLiteral("interval"), QStringLiteral("60s")},
+                            {QStringLiteral("bench_interval"), QStringLiteral("600s")},
+                            {QStringLiteral("watch_interval"), QStringLiteral("15s")},
+                            {QStringLiteral("active_size"), static_cast<int>(memberTags.size())},
+                            {QStringLiteral("sampling"), autoSelector::kSampling},
+                            {QStringLiteral("tolerance"), 100},
+                            {QStringLiteral("expected"), autoSelector::kDefaultExpected},
+                            {QStringLiteral("dial_retries"), autoSelector::kDialRetries},
+                            {QStringLiteral("interrupt_exist_connections"), true},
+                        });
+                        continue;
+                    }
                 }
                 auto [object, error] = opts.xrayFullConfigBridge && ent->outbound->IsXrayFullConfig()
                                            ? BuildResult{socksBridgeOutbound(*opts.xrayFullConfigBridge), {}}
@@ -301,7 +346,6 @@ namespace Configs {
                 if (!nextTag.isEmpty() && opts.link) object["detour"] = nextTag;
                 if (tail) object["detour"] = opts.tailDetour;
                 if (opts.warpWrap && idx == 0) object["detour"] = tags::warpBypass;
-                if (const auto *ts = ent->Tailscale(); ts != nullptr && object.contains("detour")) ts->DetourTraffic(object);
                 // A detour gets the server hostname unresolved; endpoints look it up via DNS rules, which end at dns-remote over the proxy.
                 const bool detourResolvesViaDns = tail ? opts.tailResolvesViaDns
                                                        : !nextTag.isEmpty() && opts.link && resolvesHostnamesViaDnsRules(*ents[idx + 1]);

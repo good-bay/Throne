@@ -634,19 +634,17 @@ namespace Scanner {
         return {};
     }
 
-    // The fast pass's first discovery addresses again (WireGuard's .1 anchors lead), alternating families so both get a try.
+    // The fast pass's first discovery addresses again (WireGuard's .1 anchors lead), IPv4 first, then IPv6.
     QStringList WarpWorker::slowDiscoveryAddresses() const {
         const int count = isMasque() ? kWarpWorkerSlowMasqueDiscoveryAddresses : kWarpWorkerSlowDiscoveryAddresses;
-        QStringList v4;
-        QStringList v6;
-        for (const auto &host : discoveryHosts_) {
-            if (!warpWorkerIsIpv6(host)) v4 << host;
-            else if (ipv6Allowed_) v6 << host;
-        }
         QStringList picked;
-        for (qsizetype i = 0; picked.size() < count && (i < v4.size() || i < v6.size()); ++i) {
-            if (i < v4.size()) picked << v4[i];
-            if (i < v6.size() && picked.size() < count) picked << v6[i];
+        for (const auto &host : discoveryHosts_) {
+            if (!warpWorkerIsIpv6(host) && picked.size() < count) picked << host;
+        }
+        if (ipv6Allowed_) {
+            for (const auto &host : discoveryHosts_) {
+                if (warpWorkerIsIpv6(host) && picked.size() < count) picked << host;
+            }
         }
         return picked;
     }
@@ -738,7 +736,12 @@ namespace Scanner {
         }
     }
 
-    QString WarpWorker::probeTargets(const QList<Target> &targets, bool discovery, QList<Candidate> *winners) {
+    QString WarpWorker::probeTargets(const QList<Target> &targetsIn, bool discovery, QList<Candidate> *winners) {
+        // IPv4 first, then IPv6, in every pass (the slow pass probes both families in one list).
+        QList<Target> targets = targetsIn;
+        std::stable_sort(targets.begin(), targets.end(), [](const Target &a, const Target &b) {
+            return !warpWorkerIsIpv6(a.address) && warpWorkerIsIpv6(b.address);
+        });
         const int chunkSize = chunkFor(discovery);
         for (qsizetype offset = 0; offset < targets.size(); offset += chunkSize) {
             if (stop_ || stopRuleMet()) return {};

@@ -8,7 +8,10 @@
 #include "include/global/Configs.hpp"
 
 #include <QApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QHostAddress>
 #include <QMutex>
 #include <QRegularExpression>
@@ -154,16 +157,19 @@ namespace Configs {
             if (const auto parsed = portText.toInt(); parsed > 0 && parsed <= 65535) port = parsed;
         }
 
-        std::shared_ptr<Profile> warpExitProfile(const SettingsValues &settings) {
+        // endpointOverride replaces the configured endpoint (a cached scan endpoint racing alongside it).
+        std::shared_ptr<Profile> warpExitProfile(const SettingsValues &settings, const QString &mode,
+                                                 const QString &endpointOverride = {}) {
             auto warpProfile = std::make_shared<Profile>();
             warpProfile->name = "warp";
             warpProfile->id = warpProfileID;
 
-            if (settings.warp_mode == "masque") {
+            if (mode == "masque") {
                 warpProfile->type = "masque";
                 auto outbound = std::make_shared<masque>();
                 outbound->name = "warp";
-                splitWarpEndpoint(settings.warp_masque_ep, 443, outbound->server, outbound->server_port);
+                splitWarpEndpoint(endpointOverride.isEmpty() ? settings.warp_masque_ep : endpointOverride, 443,
+                                  outbound->server, outbound->server_port);
                 outbound->private_key = settings.warp_masque_private_key;
                 outbound->peer_public_key = settings.warp_masque_peer_public_key;
                 outbound->address = settings.warp_masque_ifc_addrs;
@@ -187,7 +193,8 @@ namespace Configs {
             warpProfile->type = "wireguard";
             auto outbound = std::make_shared<wireguard>();
             outbound->name = "warp";
-            splitWarpEndpoint(settings.warp_ep, 2408, outbound->server, outbound->server_port);
+            splitWarpEndpoint(endpointOverride.isEmpty() ? settings.warp_ep : endpointOverride, 2408,
+                              outbound->server, outbound->server_port);
             outbound->private_key = settings.warp_private_key;
             outbound->address = settings.warp_ifc_addrs;
             auto peer = std::make_shared<Peer>();
@@ -199,7 +206,7 @@ namespace Configs {
             outbound->peer = peer;
             outbound->mtu = 1280;
 
-            if (settings.warp_mode == "amnezia") {
+            if (mode == "amnezia") {
                 outbound->enable_amnezia = true;
                 outbound->jc = 4;
                 outbound->jmin = 40;
@@ -235,8 +242,8 @@ namespace Configs {
                 case ExitThrough::Server:
                     break;
                 case ExitThrough::Warp:
-                    if (WarpConfigured(settings.warp_mode)) profile = warpExitProfile(settings);
-                    else refusal = "WARP is enabled but its config has not been generated. Please generate the WARP config first in Network Settings.";
+                    if (WarpConfigured(settings.warp_mode)) profile = warpExitProfile(settings, settings.warp_mode);
+                    else refusal = "WARP is enabled but its config has not been generated. Please generate the WARP config first in Routing Settings.";
                     break;
             }
             if (error != nullptr) *error = refusal;
@@ -247,6 +254,67 @@ namespace Configs {
             QString error;
             exitProfile(&error);
             return error;
+        }
+
+        QList<std::shared_ptr<Profile>> warpRaceProfiles() {
+            const auto &settings = *dataManager->settingsRepo;
+            QList<std::shared_ptr<Profile>> members;
+            if (activeExit() != ExitThrough::Warp || !WarpConfigured(settings.warp_mode)) return members;
+
+            // Top cached scan endpoints per carrier (config/warp-endpoint-cache.json, best first).
+            QJsonObject cacheRoot;
+            QFile cacheFile(QDir(GetBasePath()).absoluteFilePath(QStringLiteral("config/warp-endpoint-cache.json")));
+            if (cacheFile.open(QIODevice::ReadOnly)) {
+                const auto document = QJsonDocument::fromJson(cacheFile.readAll());
+                if (document.isObject()) cacheRoot = document.object();
+            }
+            const auto cachedEndpoints = [&cacheRoot](const QString &carrier) {
+                QStringList endpoints;
+                const auto entries = cacheRoot.value(carrier).toObject().value(QStringLiteral("endpoints")).toArray();
+                for (const auto &value : entries) {
+                    if (endpoints.size() >= 3) break;
+                    const auto entry = value.toObject();
+                    const auto address = entry.value(QStringLiteral("address")).toString().trimmed();
+                    const int port = entry.value(QStringLiteral("port")).toInt();
+                    if (address.isEmpty() || port <= 0 || port > 65535) continue;
+                    endpoints << (address.contains(QLatin1Char(':')) && !address.startsWith(QLatin1Char('['))
+                                      ? QStringLiteral("[%1]:%2").arg(address).arg(port)
+                                      : QStringLiteral("%1:%2").arg(address).arg(port));
+                }
+                return endpoints;
+            };
+
+            // Configured protocol first, then the other protocol when its identity is registered too:
+            // MASQUE and WireGuard race, and a dead protocol/endpoint is switched away from by the core.
+            QStringList modes{settings.warp_mode};
+            const QString other = settings.warp_mode == QStringLiteral("masque") ? QStringLiteral("wireguard")
+                                                                                  : QStringLiteral("masque");
+            if (WarpConfigured(other)) modes << other;
+            QSet<QString> seen;
+            for (const auto &mode : modes) {
+                const QString carrier = mode == QStringLiteral("masque") ? QStringLiteral("masque")
+                                                                          : QStringLiteral("wireguard");
+                QStringList endpoints{QString()};
+                endpoints << cachedEndpoints(carrier);
+                for (const auto &endpoint : endpoints) {
+                    if (members.size() >= 8) break;
+                    auto profile = warpExitProfile(settings, mode, endpoint);
+                    auto *out = profile->outbound.get();
+                    const auto key = carrier + QLatin1Char('|') + out->server + QLatin1Char('|') +
+                                     QString::number(out->server_port);
+                    if (seen.contains(key)) continue;
+                    seen.insert(key);
+                    // A racing MASQUE member keeps the HTTP/3 -> HTTP/2 fallback, whatever the primary mode.
+                    if (mode == QStringLiteral("masque") && settings.warp_mode != QStringLiteral("masque")) {
+                        if (auto *masqueOut = profile->Masque(); masqueOut != nullptr) {
+                            masqueOut->http_version = 0;
+                            masqueOut->disable_version_fallback = false;
+                        }
+                    }
+                    members << profile;
+                }
+            }
+            return members;
         }
 
         // ------------------------------------------------------- prerequisites
@@ -348,11 +416,6 @@ namespace Configs {
             // Without a remote ID the core checks the server certificate against the address it dials; a PSK has no certificate.
             if (auto *ike = clone->IKEv2(); ike != nullptr && ike->remote_id.isEmpty() && ike->auth != kIKEv2AuthPsk)
                 ike->remote_id = original;
-            // sing-sstp's default Host header is the dialed address, with the port unless it is 443.
-            if (auto *sst = clone->SSTP(); sst != nullptr && sst->host.isEmpty()) {
-                const int originalPort = base->outbound->server_port;
-                sst->host = originalPort > 0 && originalPort != 443 ? QStringLiteral("%1:%2").arg(original).arg(originalPort) : original;
-            }
             // The core sends the dialed address as :authority unless a Host header names another.
             if (auto *mc = clone->MasqueClient(); mc != nullptr) {
                 bool host = false;
