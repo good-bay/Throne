@@ -493,12 +493,5 @@ void DialogWarpFinder::generateEntries(const QList<Configs::IpListEntry> &entrie
     }
     Engine::EngineEvents::ProfilesChanged(ids);
     MW_show_log(tr("Generated %n WARP profile(s)", nullptr, static_cast<int>(clones.size())));
-    // Generated profiles get exit IP and latency tested automatically, in that order.
-    if (auto *host = Engine::host(); host != nullptr && host->tests() != nullptr) {
-        host->tests()->queueIpTests(ids, [ids] {
-            if (auto *h = Engine::host(); h != nullptr && h->tests() != nullptr) {
-                h->tests()->queueUrlTests(ids, {}, true);
-            }
-        }, true);
-    }
+    // No automatic exit-IP/latency test after generation; scan latency is already stored.
 }

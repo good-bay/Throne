@@ -1227,13 +1227,7 @@ namespace Subscription {
             outcome.addedIds = sink.storedIds();
         }
         outcome.report = std::move(report);
-        if (!outcome.addedIds.isEmpty()) {
-            // Imported profiles (subscription or single) get exit IP and latency tested automatically.
-            const auto addedIds = outcome.addedIds;
-            const bool interactive = !quiet;
-            startExitIpTest(addedIds, interactive,
-                            [=, this] { enqueue({-1, false, [=, this] { startUrlTest(gid, addedIds, interactive); }, nullptr}); });
-        }
+        // No automatic exit-IP/latency test after import (manual tests remain).
         return outcome;
     }
 
@@ -1615,10 +1609,8 @@ namespace Subscription {
             countryTest(untested, interactive, [=, this] { enqueue({-1, false, [=, this] { afterCountryTest(gid, interactive); }, nullptr}); });
             return;
         }
-        const auto memberIds = members();
-        // Exit IP and latency are always tested after a refresh; the group's url_test
-        // option only gates the cleanup/sort that follows (afterUrlTest).
-        startExitIpTest(memberIds, interactive, [=, this] { enqueue({-1, false, [=, this] { startUrlTest(gid, memberIds, interactive); }, nullptr}); });
+        // No automatic exit-IP/latency test after refresh (manual tests remain).
+        (void) interactive;
     }
 
     void GroupUpdater::startExitIpTest(const QList<int> &profileIDs, bool interactive, const Finish &done) {
@@ -1667,8 +1659,8 @@ namespace Subscription {
             Engine::EngineEvents::SubscriptionGroupChanged(gid, countries.deleted);
             Engine::EngineEvents::SubscriptionFinished(-1, true);
         }
-        const auto memberIds = withoutSelectors(group->Profiles());
-        startExitIpTest(memberIds, interactive, [=, this] { enqueue({-1, false, [=, this] { startUrlTest(gid, memberIds, interactive); }, nullptr}); });
+        // Country-rule filtering above stays; no automatic exit-IP/latency test after it.
+        (void) interactive;
     }
 
     void GroupUpdater::afterUrlTest(int gid, qint64 testedSince) {
