@@ -14,7 +14,7 @@ import (
 var URLReporter resultBuffer[URLTestResult]
 
 const (
-	URLTestTimeout       = 5 * time.Second
+	URLTestTimeout       = 15 * time.Second
 	urlTestDrainLimit    = 64 * 1024
 	cloudflareTraceURL   = "https://www.cloudflare.com/cdn-cgi/trace"
 	cloudflareTraceLimit = 4 * 1024

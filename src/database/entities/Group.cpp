@@ -232,10 +232,13 @@ namespace Configs
             QString text;
         };
 
+        // Ascending: measured latency, then connect-only ("Connect OK"), then unavailable,
+        // then untested/inconclusive last.
         int latencyForSort(int latency) {
-            if (latency == 0 || latency == kLatencyInconclusive) return 100000;
-            if (latency < 0) return 99999;
-            return latency;
+            if (latency > 0) return latency;
+            if (latency == kLatencyConnectOnly) return 100000;
+            if (latency < 0 && latency != kLatencyInconclusive) return 100001;
+            return 100002;
         }
 
         class SortRule {

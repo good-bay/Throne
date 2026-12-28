@@ -19,6 +19,11 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QLocale>
 #include <QMutexLocker>
@@ -28,6 +33,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 
 namespace Subscription {
     namespace {
@@ -111,6 +117,126 @@ namespace Subscription {
                 if (!selectors.contains(id)) result << id;
             }
             return result;
+        }
+
+
+        // ---- Local working pool -------------------------------------------------
+        // Profiles that tested working (latency measured or connect-only) are kept in
+        // config/working-pool.json per group. Each refresh harvests the group's working
+        // profiles into the pool (ones that now test dead drop out), then merges pool
+        // entries the refreshed subscription no longer sends back in, deduped by
+        // server:port, so usable nodes accumulate across updates instead of vanishing.
+        struct PoolEntry {
+            QString key; // server:port, lower-cased server
+            QString type;
+            QJsonObject outbound;
+            QJsonObject endpoint;
+            int latency = 0;
+            QString ipOut;
+            QString testCountry;
+        };
+
+        QString poolKeyOf(const Configs::Profile &ent) {
+            if (ent.outbound == nullptr) return {};
+            const auto server = ent.outbound->server.trimmed().toLower();
+            const int port = ent.outbound->server_port;
+            if (server.isEmpty() || port <= 0) return {};
+            return server + QLatin1Char(':') + QString::number(port);
+        }
+
+        QString workingPoolPath() {
+            return QDir(Configs::GetBasePath()).absoluteFilePath(QStringLiteral("config/working-pool.json"));
+        }
+
+        QJsonObject readWorkingPoolRoot() {
+            QFile file(workingPoolPath());
+            if (!file.open(QIODevice::ReadOnly)) return {};
+            const auto doc = QJsonDocument::fromJson(file.readAll());
+            return doc.isObject() ? doc.object() : QJsonObject{};
+        }
+
+        void saveWorkingPool(int gid, const QList<PoolEntry> &entries) {
+            auto root = readWorkingPoolRoot();
+            auto groups = root.value(QStringLiteral("groups")).toObject();
+            QJsonArray array;
+            for (const auto &entry : entries) {
+                QJsonObject obj;
+                obj.insert(QStringLiteral("key"), entry.key);
+                obj.insert(QStringLiteral("type"), entry.type);
+                obj.insert(QStringLiteral("outbound"), entry.outbound);
+                obj.insert(QStringLiteral("endpoint"), entry.endpoint);
+                obj.insert(QStringLiteral("latency"), entry.latency);
+                obj.insert(QStringLiteral("ip_out"), entry.ipOut);
+                obj.insert(QStringLiteral("test_country"), entry.testCountry);
+                array.append(obj);
+            }
+            groups.insert(QString::number(gid), array);
+            root.insert(QStringLiteral("groups"), groups);
+            QDir().mkpath(QFileInfo(workingPoolPath()).absolutePath());
+            QSaveFile file(workingPoolPath());
+            if (!file.open(QIODevice::WriteOnly)) return;
+            file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+            file.commit();
+        }
+
+        // Working members of the group, one per server:port (best measured latency wins).
+        QList<PoolEntry> harvestWorkingPool(const QList<int> &ids, const ImportFilter &filter) {
+            QHash<QString, PoolEntry> byKey;
+            forEachProfile(ids, [&](const std::shared_ptr<Configs::Profile> &ent) {
+                if (!ent->IsWorking()) return;
+                if (filter.judge(*ent, ent->test_country) != ImportFilter::Verdict::Keep) return;
+                const auto key = poolKeyOf(*ent);
+                if (key.isEmpty()) return;
+                PoolEntry entry;
+                entry.key = key;
+                entry.type = ent->type;
+                entry.outbound = ent->outbound->ExportToJson();
+                entry.endpoint = ent->endpoint.ToJson();
+                entry.latency = ent->latency;
+                entry.ipOut = ent->ip_out;
+                entry.testCountry = ent->test_country;
+                const auto it = byKey.constFind(key);
+                if (it == byKey.cend()) {
+                    byKey.insert(key, entry);
+                    return;
+                }
+                const int oldLatency = it->latency > 0 ? it->latency : INT_MAX;
+                const int newLatency = entry.latency > 0 ? entry.latency : INT_MAX;
+                if (newLatency < oldLatency) byKey.insert(key, entry);
+            });
+            QList<PoolEntry> entries = byKey.values();
+            std::sort(entries.begin(), entries.end(), [](const PoolEntry &a, const PoolEntry &b) {
+                const int la = a.latency > 0 ? a.latency : INT_MAX;
+                const int lb = b.latency > 0 ? b.latency : INT_MAX;
+                return la != lb ? la < lb : a.key < b.key;
+            });
+            return entries;
+        }
+
+        // Adds pool entries whose server:port the group does not already hold; returns how many.
+        int mergeWorkingPool(const std::shared_ptr<Configs::Group> &group, const QList<PoolEntry> &pool) {
+            if (pool.isEmpty()) return 0;
+            QSet<QString> present;
+            forEachProfile(withoutSelectors(group->Profiles()), [&](const std::shared_ptr<Configs::Profile> &ent) {
+                if (const auto key = poolKeyOf(*ent); !key.isEmpty()) present.insert(key);
+            });
+            QList<std::shared_ptr<Configs::Profile>> clones;
+            for (const auto &entry : pool) {
+                if (present.contains(entry.key)) continue;
+                auto ent = Configs::ProfilesRepo::NewProfile(entry.type);
+                if (ent == nullptr || ent->outbound == nullptr) continue;
+                if (!ent->outbound->ParseFromJson(entry.outbound)) continue;
+                ent->name = ent->outbound->name;
+                ent->latency = entry.latency;
+                ent->ip_out = entry.ipOut;
+                ent->test_country = entry.testCountry;
+                ent->endpoint = Configs::EndpointSource::FromJson(entry.endpoint);
+                present.insert(entry.key);
+                clones << ent;
+            }
+            if (clones.isEmpty()) return 0;
+            if (!Configs::dataManager->profilesRepo->AddProfileBatch(clones, group->id)) return 0;
+            return static_cast<int>(clones.size());
         }
 
         // BatchDeleteProfiles silently drops the running profile from the list it was handed (#1753).
@@ -1364,6 +1490,10 @@ namespace Subscription {
         std::shared_ptr<Configs::Profile> stoppedRunning;
         int updatedRunning = -1;
         QList<Configs::HopReference> clearedHops;
+        // Harvest before anything is deleted: working profiles go to the local pool,
+        // ones that tested dead since the last update fall out of it.
+        const auto workingPool = harvestWorkingPool(members(), filter);
+        saveWorkingPool(gid, workingPool);
         if (settings->sub_clear) {
             MW_show_log(QObject::tr("Clearing profiles..."));
             auto doomed = members();
@@ -1566,7 +1696,12 @@ namespace Subscription {
             for (int id : countries.kept) keptIds << id;
             countryFailed = !countries.ok;
         }
-        result.kept = static_cast<int>(keptIds.size());
+        // Pool entries the subscription no longer sends come back, deduped by server:port.
+        if (const int pooled = mergeWorkingPool(group, workingPool); pooled > 0) {
+            change_text += "\n" + QObject::tr("Kept %1 working profile(s) from the local pool.").arg(pooled);
+            result.kept += pooled;
+        }
+        result.kept += static_cast<int>(keptIds.size());
         if (deleteFailed || !flagged.ok || countryFailed) {
             result.failure = UpdateOutcome::Failure::Database;
             result.error = QStringLiteral("Some profiles could not be deleted from the database.");

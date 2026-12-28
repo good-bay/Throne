@@ -181,5 +181,20 @@ namespace Configs {
             }
             markersRepo->Mark(Markers::UrlTestTimeout5s);
         }
+        if (!markersRepo->IsMarked(Markers::GentleBatchTest)) {
+            // Batch tests at the old defaults (10 concurrent, 5 s) timed out tunnels that pass
+            // one at a time; only those defaults move, a chosen value stays.
+            bool changed = false;
+            if (settingsRepo->test_concurrent <= 0 || settingsRepo->test_concurrent == 10) {
+                settingsRepo->test_concurrent = 3;
+                changed = true;
+            }
+            if (settingsRepo->url_test_timeout_ms <= 0 || settingsRepo->url_test_timeout_ms == 5000) {
+                settingsRepo->url_test_timeout_ms = 15000;
+                changed = true;
+            }
+            if (changed) settingsRepo->Save();
+            markersRepo->Mark(Markers::GentleBatchTest);
+        }
     }
 }

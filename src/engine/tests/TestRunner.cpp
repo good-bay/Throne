@@ -62,9 +62,9 @@ namespace Engine {
         }
 
         // Mirror the core's URLTestTimeout, TunnelStartupTimeout, TunnelHandshakeTimeout and normalizeConcurrency.
-        constexpr int kTestRunnerCoreDefaultTimeoutMs = 5000;
+        constexpr int kTestRunnerCoreDefaultTimeoutMs = 15000;
         constexpr int kTestRunnerTunnelStartupMs = 5000;
-        constexpr int kTestRunnerTunnelHandshakeMs = 10000;
+        constexpr int kTestRunnerTunnelHandshakeMs = 20000;
         constexpr int kTestRunnerCoreMaxConcurrency = 100;
         constexpr int kTestRunnerRpcSlackMs = 30000;
 

@@ -66,19 +66,11 @@ namespace Scanner {
         // A full scan that confirms nothing leaves the rest of the budget to the slow pass.
         constexpr qint64 kWarpWorkerSlowMinMs = 20000;
         constexpr qint64 kWarpWorkerSlowFallbackMinMs = 30000;
-        // Saved endpoints kept per carrier, best first; the next search retests them before scanning.
-        constexpr int kWarpWorkerCacheSize = 300;
-        // A cache retest stops once this many usable endpoints are confirmed, as the old search did.
-        constexpr int kWarpWorkerCacheStopAfter = 10;
-        // A cache that confirms nothing usable within this long hands over to the full scan.
-        constexpr qint64 kWarpWorkerCacheBudgetMs = 240000;
-        // An IPv6 prefix wider than /120 cannot be exhausted; sample at most this many of its addresses per full scan.
-        constexpr int kWarpWorkerV6SampleCap = 256;
-        // A search's total; its cursor counts the seconds spent. A full scan of every range takes minutes, not seconds.
-        constexpr quint64 kWarpWorkerBudgetSeconds = 1800;
-        constexpr qint64 kWarpWorkerBudgetMs = qint64(kWarpWorkerBudgetSeconds) * 1000;
+        // Full scan, no limits: every range is scanned until exhausted or the user stops it.
+        // Saved endpoints are only a record of past hits, never a shortcut that skips ranges,
+        // and neither the saved list nor the scan has a count or time cap. (An IPv6 prefix
+        // wider than /120 cannot be exhausted; it is sampled until the user stops the scan.)
         constexpr int kWarpWorkerTickMs = 500;
-        constexpr int kWarpWorkerMaxPools = 256;
         constexpr int kWarpWorkerNetworkCheckTimeoutMs = 3000;
         constexpr qint64 kWarpWorkerNetworkReuseMs = 10000;
         // Mirror the core's TunnelHandshakeTimeout and TunnelStartupTimeout.
@@ -213,7 +205,7 @@ namespace Scanner {
           base_(std::move(base)) {
         live_.running = true;
         live_.stage = ScanManager::tr("Preparing");
-        live_.total = kWarpWorkerBudgetSeconds;
+        live_.total = 0; // no time budget: progress is elapsed seconds
     }
 
     void WarpWorker::Start() {
@@ -289,7 +281,7 @@ namespace Scanner {
         // The budget starts here, so the IPv6 check costs none of it.
         clockStartMs_ = warpWorkerNowMs();
         searching_ = true;
-        setTested(budgetCursor(), kWarpWorkerBudgetSeconds);
+        setTested(budgetCursor(), 0);
         {
             const auto endSearch = qScopeGuard([this] {
                 searchMs_ = elapsedMs();
@@ -354,13 +346,12 @@ namespace Scanner {
             }
             candidate.node = warpWorkerNode(entry.value(QStringLiteral("node")).toString());
             cache_ << candidate;
-            if (cache_.size() >= kWarpWorkerCacheSize) break;
         }
         std::stable_sort(cache_.begin(), cache_.end(), &WarpWorker::better);
     }
 
-    // Confirmed hits first (best first), then saved endpoints not proven dead this run, then the dead ones;
-    // the list is cut at the cache size, so a full scan keeps the lowest-latency endpoints it confirmed.
+    // Confirmed hits first (best first), then saved endpoints not proven dead this run, then the dead ones.
+    // No size cap: every confirmed endpoint is saved.
     void WarpWorker::saveCache() {
         QSet<QString> failed = cacheFailed_;
         for (const auto &candidate : std::as_const(unconfirmed_))
@@ -380,12 +371,10 @@ namespace Scanner {
         for (const auto &candidate : std::as_const(cache_)) {
             (failed.contains(QStringLiteral("%1|%2").arg(candidate.address).arg(candidate.port)) ? dead : alive) << candidate;
         }
-        // The saved 300 are the lowest-latency endpoints, best first; proven-dead ones only fill the tail.
         std::stable_sort(alive.begin(), alive.end(), &WarpWorker::better);
         std::stable_sort(dead.begin(), dead.end(), &WarpWorker::better);
         for (const auto &candidate : std::as_const(alive)) push(candidate);
         for (const auto &candidate : std::as_const(dead)) push(candidate);
-        if (merged.size() > kWarpWorkerCacheSize) merged.resize(kWarpWorkerCacheSize);
         if (merged.isEmpty()) return;
 
         QJsonObject root;
@@ -420,15 +409,8 @@ namespace Scanner {
         }
     }
 
-    int WarpWorker::usableCount() const {
-        const auto filter = nodeFilter();
-        return static_cast<int>(std::count_if(hits_.cbegin(), hits_.cend(),
-                                              [&filter](const Candidate &hit) { return NodePasses(filter, hit.node); }));
-    }
-
     QList<WarpWorker::Pool> WarpWorker::buildPools(const QList<Configs::IpListEntry> &entries) const {
         const bool masque = carrier_ == QLatin1String("masque");
-        auto *rng = QRandomGenerator::global();
         QList<Pool> pools;
         for (const auto &entry : entries) {
             auto cidr = entry.cidr.trimmed();
@@ -458,17 +440,10 @@ namespace Scanner {
                 pools << pool;
                 continue;
             }
-            // Wider prefixes split into /24s; a very wide one gives a random subset.
+            // Wider prefixes split into /24s, all of them: the full scan covers every block.
             const quint32 blocks = quint32(1) << (24 - prefix);
             QList<quint32> picked;
-            if (blocks <= quint32(kWarpWorkerMaxPools)) {
-                for (quint32 i = 0; i < blocks; ++i) picked << i;
-            } else {
-                QSet<quint32> chosen;
-                while (chosen.size() < kWarpWorkerMaxPools) chosen.insert(rng->bounded(blocks));
-                picked = chosen.values();
-                std::sort(picked.begin(), picked.end());
-            }
+            for (quint32 i = 0; i < blocks; ++i) picked << i;
             for (const quint32 block : picked) {
                 Pool pool;
                 pool.port = port;
@@ -478,22 +453,6 @@ namespace Scanner {
                 pool.v4Count = masque ? 253 : 254;
                 pools << pool;
             }
-        }
-        if (pools.size() > kWarpWorkerMaxPools) {
-            // Priority 8.x pools are never dropped by the cap; the rest is sampled.
-            QList<Pool> kept;
-            QList<Pool> rest;
-            for (const auto &pool : pools) (pool.priority8 ? kept : rest) << pool;
-            if (kept.size() < kWarpWorkerMaxPools && !rest.isEmpty()) {
-                QList<qsizetype> indexes(rest.size());
-                std::iota(indexes.begin(), indexes.end(), qsizetype(0));
-                std::shuffle(indexes.begin(), indexes.end(), *rng);
-                indexes.resize(std::min<qsizetype>(indexes.size(), kWarpWorkerMaxPools - kept.size()));
-                std::sort(indexes.begin(), indexes.end());
-                for (const auto index : indexes) kept << rest[index];
-            }
-            if (kept.size() > kWarpWorkerMaxPools) kept.resize(kWarpWorkerMaxPools);
-            pools = kept;
         }
         return pools;
     }
@@ -519,8 +478,7 @@ namespace Scanner {
         return {};
     }
 
-    // IPv4 first: saved endpoints, then every IPv4 range. IPv6 (its saved endpoints, then its ranges)
-    // is only touched when IPv4 confirmed nothing usable, so a working IPv4 search never spends time on it.
+    // Full scan: every IPv4 range, then every IPv6 range. Saved endpoints never shortcut it.
     QString WarpWorker::search() {
         const auto own = warpWorkerHost(base_->outbound->GetAddress());
         const auto hasFamily = [this, &own](bool v6) {
@@ -540,15 +498,8 @@ namespace Scanner {
             if (auto error = discoverPorts(seeds); !error.isEmpty() || stop_) return error;
             discoveryDone_ = true;
         }
-        if (hasSavedEndpoints()) {
-            if (auto error = testSavedEndpoints(seeds); !error.isEmpty() || stop_) return error;
-            if (usableCount() >= kWarpWorkerCacheStopAfter) return {};
-            pushLog(ScanManager::tr("Fewer than %n saved endpoints work; scanning all ranges", nullptr, kWarpWorkerCacheStopAfter));
-            seeds.clear();
-        }
         if (!ipv6Phase_ && hasV6 && ipv6Allowed_) pushLog(ScanManager::tr("Scanning IPv4 ranges first"));
         if (auto error = searchPass(seeds); !error.isEmpty() || stop_) return error;
-        if (usableCount() > 0) return {};
 
         bool goIpv6 = !ipv6Phase_ && hasV6 && ipv6Allowed_;
         if (goIpv6 && !networkUp(true)) {
@@ -557,7 +508,7 @@ namespace Scanner {
             goIpv6 = false;
         }
         if (goIpv6) {
-            pushLog(ScanManager::tr("No usable IPv4 endpoint; scanning IPv6 ranges"));
+            pushLog(ScanManager::tr("IPv4 ranges done; scanning IPv6 ranges"));
             ipv6Phase_ = true;
             // Discovery ran on IPv4 hosts only; run it again on IPv6 hosts, so ports and the junk or
             // HTTP/2 setting are settled for this family too. Ports IPv4 answered stay as a fallback
@@ -565,57 +516,10 @@ namespace Scanner {
             seeds.clear();
             if (auto error = discoverPorts(seeds); !error.isEmpty() || stop_) return error;
             discoveryDone_ = true;
-            if (hasSavedEndpoints()) {
-                if (auto error = testSavedEndpoints(seeds); !error.isEmpty() || stop_) return error;
-                if (usableCount() >= kWarpWorkerCacheStopAfter) return {};
-                pushLog(ScanManager::tr("Fewer than %n saved endpoints work; scanning all ranges", nullptr, kWarpWorkerCacheStopAfter));
-                seeds.clear();
-            }
             if (auto error = searchPass(seeds); !error.isEmpty() || stop_) return error;
         }
-        if (!confirmedAddresses_.isEmpty() || budgetLeftMs() < kWarpWorkerSlowMinMs) return {};
+        if (!confirmedAddresses_.isEmpty()) return {};
         return slowPass();
-    }
-
-    bool WarpWorker::hasSavedEndpoints() const {
-        return std::any_of(cache_.cbegin(), cache_.cend(), [this](const Candidate &candidate) {
-            return warpWorkerIsIpv6(candidate.address) == ipv6Phase_;
-        });
-    }
-
-    // This family's saved endpoints, with the discovery seeds and the profile's own endpoint in front.
-    QString WarpWorker::testSavedEndpoints(const QList<Target> &seeds) {
-        cachePhase_ = true;
-        cachePhaseStartMs_ = elapsedMs();
-        const auto done = qScopeGuard([this] { cachePhase_ = false; });
-        setStage(ScanManager::tr("Testing saved endpoints"));
-        // Saved 8.x endpoints first (lowest latency first), then the profile's own endpoint and the
-        // discovery seeds, then the remaining saved endpoints by latency.
-        QList<Candidate> saved8;
-        QList<Candidate> savedRest;
-        for (const auto &candidate : std::as_const(cache_)) {
-            if (warpWorkerIsIpv6(candidate.address) != ipv6Phase_) continue;
-            (warpWorkerIs8Address(candidate.address) ? saved8 : savedRest) << candidate;
-        }
-        std::stable_sort(saved8.begin(), saved8.end(), &WarpWorker::better);
-        std::stable_sort(savedRest.begin(), savedRest.end(), &WarpWorker::better);
-        QList<Target> targets;
-        QSet<QString> queued;
-        const auto push = [&targets, &queued](const QString &address, int port) {
-            const auto key = QStringLiteral("%1|%2").arg(address).arg(port);
-            if (queued.contains(key)) return;
-            queued.insert(key);
-            targets << Target{address, port};
-        };
-        for (const auto &candidate : std::as_const(saved8)) push(candidate.address, candidate.port);
-        const auto own = warpWorkerHost(base_->outbound->GetAddress());
-        int ownPort = base_->outbound->GetPort().toInt();
-        if (ownPort <= 0 && isMasque()) ownPort = kWarpWorkerMasqueDefaultPort;
-        if (!own.isEmpty() && ownPort > 0) push(own, ownPort);
-        for (const auto &seed : seeds) push(seed.address, seed.port);
-        for (const auto &candidate : std::as_const(savedRest)) push(candidate.address, candidate.port);
-        pushLog(ScanManager::tr("Testing %n saved endpoint(s) first", nullptr, static_cast<int>(saved8.size() + savedRest.size())));
-        return probeTargets(targets, false, nullptr);
     }
 
     // The profile's own endpoint joins round 1, checked with the settings discovery settled.
@@ -851,10 +755,8 @@ namespace Scanner {
             if (batch.aborted) return {};
             if (auto error = guard(batch); !error.isEmpty()) return error;
             if (batch.answered > 0) answeredAny_ = true;
-            if (cachePhase_) {
-                for (const auto &failure : std::as_const(batch.failures))
-                    cacheFailed_.insert(QStringLiteral("%1|%2").arg(failure.address).arg(failure.port));
-            }
+            for (const auto &failure : std::as_const(batch.failures))
+                cacheFailed_.insert(QStringLiteral("%1|%2").arg(failure.address).arg(failure.port));
             if (winners != nullptr) *winners << batch.winners;
             if (!discovery) {
                 addPending(batch.winners);
@@ -964,13 +866,6 @@ namespace Scanner {
         while (!pending_.isEmpty()) {
             if (stop_ || stopRuleMet()) return {};
             std::stable_sort(pending_.begin(), pending_.end(), &WarpWorker::better);
-            // With a full cache of better hits, a worse winner cannot enter it; skip its data check.
-            // A node filter still checks everything: a worse endpoint may be the node asked for.
-            if (!cachePhase_ && hits_.size() >= kWarpWorkerCacheSize && !nodeFilter().isActive()) {
-                const auto threshold = hits_.at(kWarpWorkerCacheSize - 1);
-                pending_.removeIf([&threshold](const Candidate &candidate) { return !better(candidate, threshold); });
-                if (pending_.isEmpty()) return {};
-            }
             const auto batch = pending_.mid(0, kWarpWorkerDataBatch);
             pending_.remove(0, batch.size());
             for (const auto &candidate : batch) dataChecked_.insert(candidate.address);
@@ -1090,27 +985,22 @@ namespace Scanner {
         }
         if (hooks_.results) hooks_.results();
         // A full scan runs for minutes; keep the saved list current in case the program is closed mid-scan.
-        if (!cachePhase_ && hits_.size() >= 10 && (lastCacheSaveMs_ < 0 || elapsedMs() - lastCacheSaveMs_ >= 60000))
+        if (hits_.size() >= 10 && (lastCacheSaveMs_ < 0 || elapsedMs() - lastCacheSaveMs_ >= 60000))
             saveCache();
     }
 
     // The filter can change mid-run, so hits outside it are counted out on every check.
-    // A cache retest stops early once enough usable endpoints are confirmed; the full scan does not stop
-    // on count or quiet, only on its budget (the ranges exhausting or the user stopping ends it sooner).
+    // No stop rule: the full scan ends when the ranges are exhausted or the user stops it.
     bool WarpWorker::stopRuleMet() const {
-        if (elapsedMs() >= kWarpWorkerBudgetMs) return true;
-        if (!cachePhase_) return false;
-        if (usableCount() >= kWarpWorkerCacheStopAfter) return true;
-        return elapsedMs() - cachePhaseStartMs_ >= kWarpWorkerCacheBudgetMs;
+        return false;
     }
     qint64 WarpWorker::elapsedMs() const {
         return warpWorkerNowMs() - clockStartMs_.load();
     }
 
-    // Seconds of the budget spent, kept below the total while the search runs.
+    // Elapsed seconds of the search; there is no budget total.
     quint64 WarpWorker::budgetCursor() const {
-        const qint64 spent = elapsedMs() / 1000;
-        return static_cast<quint64>(std::clamp<qint64>(spent, 0, qint64(kWarpWorkerBudgetSeconds) - 1));
+        return static_cast<quint64>(std::max<qint64>(elapsedMs() / 1000, 0));
     }
 
     bool WarpWorker::networkUp(bool ipv6) {
@@ -1204,10 +1094,7 @@ namespace Scanner {
             return address;
         };
         if (pool.v6 && pool.v6Prefix < 120) {
-            if (pool.used.size() >= kWarpWorkerV6SampleCap) {
-                pool.exhausted = true;
-                return {};
-            }
+            // Wider than /120 cannot be exhausted: sample without a cap until the user stops.
             auto bytes = pool.v6Net;
             for (int i = 0; i < 16; ++i) {
                 const int keep = std::clamp(pool.v6Prefix - i * 8, 0, 8);
@@ -1261,9 +1148,8 @@ namespace Scanner {
         QMutexLocker locker(&mutex_);
         live_.running = false;
         live_.error = error;
-        // The seconds the search took, not the whole budget.
-        live_.tested = std::min<quint64>(kWarpWorkerBudgetSeconds, static_cast<quint64>((searchMs_ + 500) / 1000));
-        live_.total = kWarpWorkerBudgetSeconds;
+        live_.tested = static_cast<quint64>((searchMs_ + 500) / 1000);
+        live_.total = 0;
     }
 
     void WarpWorker::setStage(const QString &stage) {
@@ -1331,7 +1217,8 @@ namespace Scanner {
     }
 
     qint64 WarpWorker::budgetLeftMs() const {
-        return kWarpWorkerBudgetMs - elapsedMs();
+        // No time budget; callers only use this to size timeouts/attempts.
+        return std::numeric_limits<qint64>::max() / 4;
     }
 
     bool WarpWorker::better(const Candidate &a, const Candidate &b) {

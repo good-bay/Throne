@@ -32,9 +32,9 @@ namespace Configs {
         QString exit_lookup_provider = "auto";
         // Service Check ids turned off; checks that a newer definitions revision adds stay on.
         QStringList service_check_disabled = {};
-        int url_test_timeout_ms = 5000;
+        int url_test_timeout_ms = 15000;
         bool disable_tray = false;
-        int test_concurrent = 10;
+        int test_concurrent = 3;
         int current_group = 0;
         QString mux_protocol = "smux";
         bool mux_padding = false;

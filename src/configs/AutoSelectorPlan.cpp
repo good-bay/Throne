@@ -162,7 +162,8 @@ namespace Configs
         int latencyRank(int latency, const autoSelector *selector)
         {
             if (latency > 0) return overCap(latency, selector) ? 2 : 0;
-            if (latency == 0) return 1;
+            // Connect-only is working with unknown latency: with the untested, ahead of failures.
+            if (latency == 0 || latency == kLatencyConnectOnly) return 1;
             return 3;
         }
 
@@ -432,7 +433,7 @@ namespace Configs
             case AutoSelectorSkip::FullConfig: return QObject::tr("full config profile");
             case AutoSelectorSkip::Malformed: return QObject::tr("config does not parse");
             case AutoSelectorSkip::Tailscale: return QObject::tr("Tailscale profile");
-            case AutoSelectorSkip::ManagementEndpoint: return QObject::tr("OpenVPN, OpenConnect, IKEv2 or SSTP profile");
+            case AutoSelectorSkip::ManagementEndpoint: return QObject::tr("OpenVPN, OpenConnect or IKEv2 profile");
             case AutoSelectorSkip::NameFilter: return QObject::tr("filtered out by name");
             case AutoSelectorSkip::CountryFilter: return QObject::tr("filtered out by country");
             case AutoSelectorSkip::XrayFullChained:

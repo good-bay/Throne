@@ -28,7 +28,7 @@ const MaxConcurrentTests = 100
 const TunnelStartupTimeout = 5 * time.Second
 
 // Bounds the wait for a tunnel that refuses dials until its handshake completes.
-const TunnelHandshakeTimeout = 10 * time.Second
+const TunnelHandshakeTimeout = 20 * time.Second
 
 // The GUI matches on this text, so the wording is part of the contract.
 var ErrTestAborted = errors.New("test aborted")

@@ -93,12 +93,9 @@ namespace Scanner {
         QString loadPools();
         QString search();
         QString searchPass(QList<Target> seeds);
-        [[nodiscard]] bool hasSavedEndpoints() const;
-        QString testSavedEndpoints(const QList<Target> &seeds);
         void loadCache();
         void saveCache();
         [[nodiscard]] QString cachePath() const;
-        [[nodiscard]] int usableCount() const;
         QString slowPass();
         QString discoverPorts(QList<Target> &seeds);
         [[nodiscard]] QStringList slowDiscoveryAddresses() const;
@@ -169,17 +166,14 @@ namespace Scanner {
         // Hits outside the node filter included: any of them proves data flows on this network.
         QSet<QString> confirmedAddresses_;
         qint64 networkUpAtMs_ = -1;
-        // Budget spent when the search ended.
+        // Time the search took.
         qint64 searchMs_ = 0;
         bool answeredAny_ = false;
         bool junkMode_ = false;
         bool ipv6Allowed_ = true;
         bool slow_ = false;
-        // IPv4 first: IPv6 saved endpoints and ranges are only touched when IPv4 confirmed nothing usable.
+        // IPv4 ranges first, then IPv6 ranges: the full scan covers both.
         bool ipv6Phase_ = false;
-        // Cache first: saved endpoints are retested, and only a cache with nothing usable falls through to the full scan.
-        bool cachePhase_ = false;
-        qint64 cachePhaseStartMs_ = 0;
         bool discoveryDone_ = false;
         QList<Candidate> cache_;
         // Cache keys (address|port) whose handshake failed this run; demoted, not dropped, on save.
