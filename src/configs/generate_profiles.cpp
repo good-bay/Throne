@@ -243,7 +243,7 @@ namespace Configs {
                     break;
                 case ExitThrough::Warp:
                     if (WarpConfigured(settings.warp_mode)) profile = warpExitProfile(settings, settings.warp_mode);
-                    else refusal = "WARP is enabled but its config has not been generated. Please generate the WARP config first in Routing Settings.";
+                    else refusal = "WARP is enabled but its config has not been generated. Please generate the WARP config first in Network Settings.";
                     break;
             }
             if (error != nullptr) *error = refusal;
@@ -416,6 +416,11 @@ namespace Configs {
             // Without a remote ID the core checks the server certificate against the address it dials; a PSK has no certificate.
             if (auto *ike = clone->IKEv2(); ike != nullptr && ike->remote_id.isEmpty() && ike->auth != kIKEv2AuthPsk)
                 ike->remote_id = original;
+            // sing-sstp's default Host header is the dialed address, with the port unless it is 443.
+            if (auto *sst = clone->SSTP(); sst != nullptr && sst->host.isEmpty()) {
+                const int originalPort = base->outbound->server_port;
+                sst->host = originalPort > 0 && originalPort != 443 ? QStringLiteral("%1:%2").arg(original).arg(originalPort) : original;
+            }
             // The core sends the dialed address as :authority unless a Host header names another.
             if (auto *mc = clone->MasqueClient(); mc != nullptr) {
                 bool host = false;

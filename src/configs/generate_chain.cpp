@@ -261,13 +261,16 @@ namespace Configs {
                     const auto *ovpn = ent->OpenVPN();
                     const auto *ocon = ent->OpenConnect();
                     const auto *ike = ent->IKEv2();
+                    const auto *sst = ent->SSTP();
                     const bool gated = !opts.auxiliary &&
                                        ((ovpn != nullptr && ovpn->only_advertised_routes) ||
                                         (ocon != nullptr && ocon->only_advertised_routes) ||
-                                        (ike != nullptr && ike->only_advertised_routes));
+                                        (ike != nullptr && ike->only_advertised_routes) ||
+                                        (sst != nullptr && sst->only_advertised_routes));
                     const QString tunnelDns = ovpn != nullptr ? ovpn->tunnel_dns
                                             : ocon != nullptr ? ocon->tunnel_dns
-                                            : ike != nullptr ? ike->tunnel_dns : QString();
+                                            : ike != nullptr ? ike->tunnel_dns
+                                            : sst != nullptr ? sst->tunnel_dns : QString();
                     if (tunnelDns != kTunnelDnsNone) out.needs.vpnEndpointTags.insert(tag, ent->type);
                     // Only the main profile owns the remote queries; an auxiliary tunnel keeps to the names it claims.
                     if (tunnelDns == kTunnelDnsStrict && (tag == tags::proxy || tag == tags::warpBypass))
@@ -346,6 +349,7 @@ namespace Configs {
                 if (!nextTag.isEmpty() && opts.link) object["detour"] = nextTag;
                 if (tail) object["detour"] = opts.tailDetour;
                 if (opts.warpWrap && idx == 0) object["detour"] = tags::warpBypass;
+                if (const auto *ts = ent->Tailscale(); ts != nullptr && object.contains("detour")) ts->DetourTraffic(object);
                 // A detour gets the server hostname unresolved; endpoints look it up via DNS rules, which end at dns-remote over the proxy.
                 const bool detourResolvesViaDns = tail ? opts.tailResolvesViaDns
                                                        : !nextTag.isEmpty() && opts.link && resolvesHostnamesViaDnsRules(*ents[idx + 1]);
