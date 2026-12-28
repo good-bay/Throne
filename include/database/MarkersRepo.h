@@ -16,10 +16,12 @@ namespace Configs {
         inline constexpr auto RetiredWarpScans = "migration.retired_warp_scans";
         inline constexpr auto ListSeedsNov2026 = "migration.list_seeds_2026_11";
         inline constexpr auto WarpWireGuard8Ranges = "migration.warp_wireguard_8_ranges";
+        inline constexpr auto WarpWireGuardOnly8Ranges = "migration.warp_wireguard_only_8_ranges";
         inline constexpr auto SimpleDownload5mb = "migration.simple_dl_url_5mb";
         inline constexpr auto UrlTestTimeout5s = "migration.url_test_timeout_5s";
         inline constexpr auto TailscaleStatePerProfile = "migration.tailscale_state_per_profile";
         inline constexpr auto WarpfullPanelAndDirectDns = "migration.warpfull_panel_direct_dns";
+        inline constexpr auto GentleBatchTest = "migration.gentle_batch_test";
     }
 
     class MarkersRepo {

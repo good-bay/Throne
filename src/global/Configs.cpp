@@ -57,6 +57,7 @@ namespace Configs {
             dataManager->markersRepo->Mark(Markers::WarpMasqueRanges);
             dataManager->markersRepo->Mark(Markers::ListSeedsNov2026);
             dataManager->markersRepo->Mark(Markers::WarpWireGuard8Ranges);
+            dataManager->markersRepo->Mark(Markers::WarpWireGuardOnly8Ranges);
         } else {
             if (!dataManager->markersRepo->IsMarked(Markers::DefaultResolverLists)) {
                 Scanner::DefaultIpLists::Ensure(Scanner::DefaultIpLists::kIranResolversName);
@@ -69,6 +70,8 @@ namespace Configs {
                 dataManager->markersRepo->Mark(Markers::ListSeedsNov2026);
             if (!dataManager->markersRepo->IsMarked(Markers::WarpWireGuard8Ranges) && Scanner::DefaultIpLists::MigrateWarpWireGuard8Ranges())
                 dataManager->markersRepo->Mark(Markers::WarpWireGuard8Ranges);
+            if (!dataManager->markersRepo->IsMarked(Markers::WarpWireGuardOnly8Ranges) && Scanner::DefaultIpLists::MigrateWarpWireGuardOnly8Ranges())
+                dataManager->markersRepo->Mark(Markers::WarpWireGuardOnly8Ranges);
         }
         // Once only: the panel preset (minimum-size window, preset column widths) and the AliDNS DoH
         // direct-DNS default. A direct DNS the user changed to anything but the old "localhost"

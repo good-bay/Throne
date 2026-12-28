@@ -32,4 +32,9 @@ namespace Scanner::DefaultIpLists {
     // added, seed ranges move to the front in seed order, custom entries keep their order after them, and
     // exact duplicates collapse. A deleted list stays deleted. True when done or nothing to do.
     bool MigrateWarpWireGuard8Ranges();
+
+    // WireGuard scans the 8.x ranges only: strips the retired 162.159.192/193/195, 188.114.96/22 and
+    // IPv6 d0/d1 seeds from an existing list and puts the 8.x seed first; other custom entries keep
+    // their order after it. A deleted list stays deleted. True when done or nothing to do.
+    bool MigrateWarpWireGuardOnly8Ranges();
 } // namespace Scanner::DefaultIpLists

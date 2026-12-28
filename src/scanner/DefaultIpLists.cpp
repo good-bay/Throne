@@ -193,4 +193,53 @@ namespace Scanner::DefaultIpLists {
         }
         return Configs::dataManager->ipListsRepo->ReplaceEntries(id, migrated);
     }
+
+    bool MigrateWarpWireGuardOnly8Ranges() {
+        const int id = defaultIpListFind(kWarpWireGuardName);
+        if (id < 0) return true;
+        const auto entries = Configs::dataManager->ipListsRepo->GetEntries(id);
+        const auto seed = Scanner::EntriesFromCidrs(Scanner::WarpPresets::kWireGuardRanges, 0);
+        // Retired seeds, normalised the same way stored entries were, so the match is exact.
+        QSet<QString> retired;
+        for (const auto &entry : Scanner::EntriesFromCidrs(
+                 {QStringLiteral("162.159.192.0/24"), QStringLiteral("162.159.193.0/24"),
+                  QStringLiteral("162.159.195.0/24"), QStringLiteral("188.114.96.0/22"),
+                  QStringLiteral("2606:4700:d0::/64"), QStringLiteral("2606:4700:d1::/64")},
+                 0)) {
+            retired.insert(entry.cidr);
+        }
+        const auto keyOf = [](const Configs::IpListEntry &entry) {
+            return entry.cidr + QLatin1Char('|') + QString::number(entry.port);
+        };
+        QSet<QString> seedKeys;
+        for (const auto &entry : seed) seedKeys.insert(keyOf(entry));
+        QList<Configs::IpListEntry> migrated;
+        QSet<QString> seen;
+        // The 8.x seed first, in seed order; a portless seed entry already present is reused as-is.
+        for (const auto &wanted : seed) {
+            const auto it = std::find_if(entries.cbegin(), entries.cend(), [&](const Configs::IpListEntry &entry) {
+                return keyOf(entry) == keyOf(wanted);
+            });
+            const auto &entry = it == entries.cend() ? wanted : *it;
+            if (!seen.contains(keyOf(entry))) {
+                seen.insert(keyOf(entry));
+                migrated << entry;
+            }
+        }
+        // Custom entries keep their relative order; retired ranges go, exact duplicates collapse.
+        for (const auto &entry : entries) {
+            if (retired.contains(entry.cidr)) continue;
+            if (seedKeys.contains(keyOf(entry)) || seen.contains(keyOf(entry))) continue;
+            seen.insert(keyOf(entry));
+            migrated << entry;
+        }
+        if (migrated.size() == entries.size()) {
+            bool same = true;
+            for (qsizetype i = 0; i < migrated.size(); ++i) {
+                if (keyOf(migrated[i]) != keyOf(entries[i])) { same = false; break; }
+            }
+            if (same) return true;
+        }
+        return Configs::dataManager->ipListsRepo->ReplaceEntries(id, migrated);
+    }
 } // namespace Scanner::DefaultIpLists

@@ -16,22 +16,10 @@ namespace Scanner::WarpPresets {
         QStringLiteral("8.39.214.0/24"),
         QStringLiteral("8.47.69.0/24"),
     };
-    inline const QStringList kWireGuardRanges = {
-        QStringLiteral("8.6.112.0/24"),
-        QStringLiteral("8.34.70.0/24"),
-        QStringLiteral("8.34.146.0/24"),
-        QStringLiteral("8.35.211.0/24"),
-        QStringLiteral("8.39.125.0/24"),
-        QStringLiteral("8.39.204.0/24"),
-        QStringLiteral("8.39.214.0/24"),
-        QStringLiteral("8.47.69.0/24"),
-        QStringLiteral("162.159.192.0/24"),
-        QStringLiteral("162.159.193.0/24"),
-        QStringLiteral("162.159.195.0/24"),
-        QStringLiteral("188.114.96.0/22"),
-        QStringLiteral("2606:4700:d0::/64"),
-        QStringLiteral("2606:4700:d1::/64"),
-    };
+    // WireGuard scans the 8.x ranges only (user's call, 2026-12-28): the old 162.159.192/193/195,
+    // 188.114.96/22 and IPv6 d0/d1 seeds are dropped, and MigrateWarpWireGuardOnly8Ranges strips
+    // them from lists seeded before this change.
+    inline const QStringList kWireGuardRanges = kWireGuard8Ranges;
     inline const QList<int> kWireGuardPorts = {2408, 500, 1701, 4500};
     // The documented four plus the ports WARP clients have found answering since.
     inline const QList<int> kWireGuardAllPorts = {
