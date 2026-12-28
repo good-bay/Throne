@@ -50,6 +50,8 @@ namespace Configs {
             constexpr auto adblockRuleSet = adblockRuleSetTag;
             constexpr auto privateRangesRuleSet = "throne-private-ranges";
 
+            constexpr auto httpDefault = "http-default";
+
             constexpr auto mainChainPrefix = "config";
             constexpr auto routeChainPrefix = "route";
             constexpr auto auxEndpointPrefix = "aux";
@@ -78,17 +80,15 @@ namespace Configs {
         // ---------------------------------------------------------- build state
 
         struct DNSDeps {
-            bool needDirectDnsRules = false;
-            DomainSelectors direct;
-            bool needProxyDnsRules = false;
-            DomainSelectors proxy;
-            // The direct / proxy rules that hold only on some Wi-Fi networks, in rule order.
-            struct Conditional {
-                QString server;
+            // The routing profile's sites in rule order; neighbours with the same server and conditions share an entry.
+            struct Sites {
+                bool direct;
                 QJsonObject conditions;
                 DomainSelectors selectors;
             };
-            QList<Conditional> conditional;
+            QList<Sites> sites;
+            // The default DNS server "auto" stands for.
+            bool autoDirect = false;
         };
 
         struct TunDeps {
@@ -178,7 +178,7 @@ namespace Configs {
             QMap<QString, QString> echResolvers;     // insert; a tag always names one resolver
             // DNS tunnel domains; a loopback stub resolver forwarding them back through the Tun must not reach dns-remote.
             QStringList dnsTunnelDomains;            // append-unique
-            // tag -> "openvpn" | "openconnect" | "ikev2", which is also its DNS server type.
+            // tag -> "openvpn" | "openconnect" | "ikev2" | "sstp", which is also its DNS server type.
             QMap<QString, QString> vpnEndpointTags;  // insert, last wins
             // The main-profile tunnel set to Strict tunnel DNS; its resolvers take every remote query.
             QString vpnStrictTag;                    // last non-empty writer wins
